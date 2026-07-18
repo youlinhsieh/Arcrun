@@ -1,0 +1,11 @@
+name = "arcrun-code"
+main = "index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "code"
+
+[[routes]]
+pattern = "code.arcrun.dev/*"
+zone_name = "arcrun.dev"

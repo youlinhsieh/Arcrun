@@ -1,0 +1,11 @@
+name = "arcrun-array-ops"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "array_ops"
+
+[[routes]]
+pattern = "array-ops.arcrun.dev/*"
+zone_name = "arcrun.dev"

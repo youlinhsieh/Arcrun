@@ -1,0 +1,11 @@
+name = "arcrun-merge"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "merge"
+
+[[routes]]
+pattern = "merge.arcrun.dev/*"
+zone_name = "arcrun.dev"

@@ -1,0 +1,24 @@
+name = "arcrun-auth-service-account"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "auth_service_account"
+
+[[routes]]
+pattern = "auth-service-account.arcrun.dev/*"
+zone_name = "arcrun.dev"
+
+# 與 cypher-executor/wrangler.toml 同一組 KV namespace
+[[kv_namespaces]]
+binding = "CREDENTIALS_KV"
+id = "e7f4320f88d343f187e35e3543dd74c9"
+
+[[kv_namespaces]]
+binding = "RECIPES"
+id = "9cf9db905c6241f78503199e58b2ffe0"
+
+# ENCRYPTION_KEY 透過 wrangler secret set 設定
+# wrangler secret put ENCRYPTION_KEY

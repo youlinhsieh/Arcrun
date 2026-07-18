@@ -1,0 +1,12 @@
+name = "arcrun-kbdb-upsert-block"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "kbdb_upsert_block"
+
+[[routes]]
+pattern = "kbdb-upsert-block.arcrun.dev/*"
+zone_name = "arcrun.dev"

@@ -1,0 +1,11 @@
+name = "arcrun-set"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "set"
+
+[[routes]]
+pattern = "set.arcrun.dev/*"
+zone_name = "arcrun.dev"

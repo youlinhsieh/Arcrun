@@ -1,0 +1,25 @@
+{
+  "name": "@inkstone/arcrun-mcp",
+  "version": "1.0.0",
+  "description": "u6u Remote MCP Server — 基於 Cloudflare Workers 的工作流管理工具",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:dry": "wrangler deploy --dry-run",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "hono": "^4.0.0",
+    "yaml": "^2.9.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241127.0",
+    "fast-check": "^4.6.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0",
+    "wrangler": "^4.68.1"
+  }
+}

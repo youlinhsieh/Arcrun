@@ -1,0 +1,7 @@
+name: chinese-flow
+flow:
+  - "input >> 完成後 >> transform"
+config:
+  transform:
+    component: string_ops
+    operation: upper

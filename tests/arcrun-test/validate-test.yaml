@@ -1,0 +1,6 @@
+name: validate-test
+flow:
+  - "input >> ON_SUCCESS >> check"
+config:
+  check:
+    component: validate_json

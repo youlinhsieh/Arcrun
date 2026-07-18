@@ -1,0 +1,1726 @@
+/* Mira — 社群貼文式 KM 河道
+ * 視覺參考：Facebook / X / LinkedIn
+ * Scope 在 .mira-app 容器內，避免汙染 landing 的 Tailwind 樣式
+ */
+
+.mira-app {
+  /* Surfaces */
+  --mira-bg-0: #0e0e0d;
+  --mira-bg-1: #1a1a18;
+  --mira-bg-2: #252320;
+  --mira-bg-3: #302d28;
+
+  --mira-line: #2e2c27;
+  --mira-line-soft: #1f1d1a;
+
+  /* Text — 高對比 */
+  --mira-text-1: #f0eee8;
+  --mira-text-2: #c9c4b8;
+  --mira-text-3: #9c968a;
+  --mira-text-4: #6c685e;
+
+  --mira-accent: oklch(0.78 0.13 75);
+  --mira-accent-soft: oklch(0.78 0.13 75 / 0.16);
+  --mira-accent-line: oklch(0.78 0.13 75 / 0.4);
+
+  --mira-conflict: oklch(0.72 0.14 30);
+  --mira-conflict-soft: oklch(0.72 0.14 30 / 0.13);
+
+  --mira-src-logseq: oklch(0.75 0.08 250);
+  --mira-src-mobile: oklch(0.78 0.07 160);
+  --mira-src-tg: oklch(0.78 0.08 220);
+  --mira-src-rss: oklch(0.78 0.08 30);
+  --mira-src-ai: oklch(0.82 0.10 95);
+
+  --mira-radius-sm: 6px;
+  --mira-radius: 10px;
+  --mira-radius-lg: 14px;
+
+  --mira-font-zh: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --mira-font-en: "Inter Tight", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mira-font-mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
+
+  background: var(--mira-bg-0);
+  color: var(--mira-text-1);
+  font-family: var(--mira-font-zh);
+  /* 不啟用 palt：保留中文標點全寬，避免標點看起來只有半寬 */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  letter-spacing: 0.01em;
+  line-height: 1.65;
+  min-height: calc(100vh - 73px);
+}
+
+.mira-app .mira-num,
+.mira-app .mira-en {
+  font-family: var(--mira-font-en);
+  letter-spacing: 0;
+}
+
+.mira-app .mira-content {
+  /* 三欄佈局：中間欄填滿可用寬度（FB 風格），不再置中留大邊白。
+     上限 920px 避免超寬螢幕單行過長，但靠左不浪費左右空間。 */
+  max-width: 920px;
+  margin: 0;
+  padding: 24px 24px 80px;
+}
+
+@media (max-width: 640px) {
+  .mira-app .mira-content {
+    padding: 12px 0 60px;
+  }
+}
+
+/* ── card 卡片 ── */
+.mira-app .mira-card {
+  background: var(--mira-bg-1);
+  border: 1px solid var(--mira-line);
+  border-radius: var(--mira-radius);
+  margin-bottom: 12px;
+  /* 不要 overflow: hidden — 會 clip ⋮ menu dropdown */
+  position: relative;
+}
+@media (max-width: 640px) {
+  .mira-app .mira-card {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    margin-bottom: 8px;
+  }
+}
+
+/* ── composer 寫貼文 ── */
+.mira-app .mira-composer-card {
+  padding: 14px 16px;
+}
+.mira-app .mira-composer-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.mira-app .mira-composer-textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--mira-text-1);
+  padding: 8px 0;
+}
+.mira-app .mira-composer-textarea::placeholder {
+  color: var(--mira-text-3);
+}
+.mira-app .mira-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--mira-line-soft);
+  margin-left: 52px;
+  flex-wrap: wrap;
+}
+
+/* ── avatar ── */
+.mira-app .mira-avatar {
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--mira-bg-2);
+  object-fit: cover;
+}
+.mira-app .mira-avatar-fallback {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--mira-bg-2), var(--mira-bg-3));
+  color: var(--mira-text-1);
+  font-weight: 600;
+  font-family: var(--mira-font-en);
+}
+
+/* Mira 自有頭像 — 跟 leo 區分（紫色漸層 + 機器人 emoji） */
+.mira-app .mira-avatar-mira {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, oklch(0.45 0.15 280), oklch(0.55 0.18 300));
+  color: #fff;
+  border-radius: 50%;
+  flex-shrink: 0;
+  /* emoji 本身有色彩，背景僅當邊框襯托 */
+  line-height: 1;
+}
+
+/* ── post 貼文 ── */
+.mira-app .mira-post {
+  display: flex;
+  flex-direction: column;
+}
+.mira-app .mira-post-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+.mira-app .mira-post-author {
+  flex: 1;
+  min-width: 0;
+}
+.mira-app .mira-post-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--mira-text-1);
+  line-height: 1.3;
+}
+.mira-app .mira-post-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mira-text-3);
+  font-family: var(--mira-font-en);
+  margin-top: 2px;
+}
+
+/* ── post body 內文 ── */
+.mira-app .mira-post-body {
+  padding: 0 16px 12px;
+}
+.mira-app .mira-post-content {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--mira-text-1);
+  word-break: break-word;
+  white-space: normal;
+}
+.mira-app .mira-post-content-full {
+  /* 展開模式：顯示每個 sub-block 為獨立行，可編輯 */
+  font-size: 14.5px;
+}
+
+/* react-markdown render 樣式 */
+.mira-app .mira-md > *:first-child { margin-top: 0; }
+.mira-app .mira-md > *:last-child { margin-bottom: 0; }
+
+.mira-app .mira-md p {
+  margin: 0 0 8px;
+  line-height: 1.7;
+}
+
+.mira-app .mira-md h1,
+.mira-app .mira-md h2,
+.mira-app .mira-md h3,
+.mira-app .mira-md h4,
+.mira-app .mira-md h5,
+.mira-app .mira-md h6 {
+  margin: 14px 0 6px;
+  font-weight: 700;
+  color: var(--mira-text-1);
+  line-height: 1.3;
+}
+.mira-app .mira-md h1 { font-size: 1.5em; }
+.mira-app .mira-md h2 { font-size: 1.3em; }
+.mira-app .mira-md h3 { font-size: 1.15em; font-weight: 600; }
+.mira-app .mira-md h4,
+.mira-app .mira-md h5,
+.mira-app .mira-md h6 { font-size: 1em; font-weight: 600; }
+
+.mira-app .mira-md ul,
+.mira-app .mira-md ol {
+  margin: 4px 0 8px;
+  padding-left: 22px;
+}
+.mira-app .mira-md ul {
+  list-style: disc;
+}
+.mira-app .mira-md ul ul {
+  list-style: circle;
+}
+.mira-app .mira-md ul ul ul {
+  list-style: square;
+}
+.mira-app .mira-md ol {
+  list-style: decimal;
+}
+.mira-app .mira-md ul ul,
+.mira-app .mira-md ul ol,
+.mira-app .mira-md ol ul,
+.mira-app .mira-md ol ol {
+  margin: 4px 0;
+}
+.mira-app .mira-md li {
+  margin: 2px 0;
+  line-height: 1.7;
+}
+/* GFM task list 的 li 不顯示 bullet（checkbox 取代）*/
+.mira-app .mira-md li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -22px;
+}
+.mira-app .mira-md li > p {
+  margin: 0;
+}
+
+.mira-app .mira-md blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--mira-line);
+  color: var(--mira-text-2);
+  background: var(--mira-bg-2);
+  border-radius: 0 4px 4px 0;
+}
+.mira-app .mira-md blockquote p:last-child { margin-bottom: 0; }
+
+.mira-app .mira-md hr {
+  border: none;
+  border-top: 1px solid var(--mira-line);
+  margin: 16px 0;
+}
+
+.mira-app .mira-md code {
+  font-family: var(--mira-font-mono);
+  font-size: 0.9em;
+  background: var(--mira-bg-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--mira-line-soft);
+}
+.mira-app .mira-md pre {
+  margin: 8px 0;
+  padding: 12px;
+  background: var(--mira-bg-2);
+  border: 1px solid var(--mira-line-soft);
+  border-radius: 6px;
+  overflow-x: auto;
+}
+.mira-app .mira-md pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
+.mira-app .mira-md table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  width: 100%;
+  font-size: 0.95em;
+}
+.mira-app .mira-md th,
+.mira-app .mira-md td {
+  border: 1px solid var(--mira-line);
+  padding: 6px 10px;
+  text-align: left;
+}
+.mira-app .mira-md th {
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+  font-weight: 600;
+}
+.mira-app .mira-md tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.mira-app .mira-md strong { color: var(--mira-text-1); font-weight: 700; }
+.mira-app .mira-md em { font-style: italic; }
+.mira-app .mira-md del { color: var(--mira-text-3); }
+
+/* GFM task list */
+.mira-app .mira-md input[type="checkbox"] {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* ── show more ── */
+.mira-app .mira-show-more {
+  background: transparent;
+  border: none;
+  color: var(--mira-accent);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 4px 0;
+  margin-top: 4px;
+  font-family: inherit;
+}
+.mira-app .mira-show-more:hover {
+  text-decoration: underline;
+}
+
+/* ── footer 互動列 ── */
+.mira-app .mira-post-footer {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--mira-line-soft);
+  padding: 4px 8px;
+  margin: 0 8px;
+}
+.mira-app .mira-action-btn {
+  background: transparent;
+  border: none;
+  color: var(--mira-text-2);
+  font-size: 13.5px;
+  font-family: inherit;
+  padding: 8px 14px;
+  cursor: pointer;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.12s, color 0.12s;
+}
+.mira-app .mira-action-btn:hover,
+.mira-app .mira-action-btn:active {
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+}
+.mira-app .mira-action-count {
+  font-size: 12px;
+  color: var(--mira-text-3);
+  font-family: var(--mira-font-en);
+}
+
+/* ── replies 對整篇的留言 ── */
+.mira-app .mira-post-replies {
+  background: var(--mira-bg-0);
+  padding: 8px 16px;
+  border-top: 1px solid var(--mira-line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mira-app .mira-show-replies {
+  background: transparent;
+  border: none;
+  color: var(--mira-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 4px;
+  text-align: left;
+  font-family: inherit;
+  font-weight: 500;
+}
+.mira-app .mira-show-replies:hover {
+  text-decoration: underline;
+}
+.mira-app .mira-reply-composer {
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--mira-line-soft);
+  background: var(--mira-bg-0);
+  align-items: flex-start;
+}
+
+/* ── reply line ── */
+.mira-app .mira-reply-line {
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  background: var(--mira-bg-1);
+  border-radius: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  position: relative;
+}
+.mira-app .mira-reply-line.is-ai {
+  background: var(--mira-accent-soft);
+}
+/* reply line 內的 ⋮ 永遠顯示（取代 hover only）*/
+.mira-app .mira-reply-line .mira-menu-wrap {
+  opacity: 1;
+}
+.mira-app .mira-reply-icon {
+  font-size: 13px;
+  color: var(--mira-text-2);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.mira-app .mira-reply-line.is-ai .mira-reply-icon {
+  color: var(--mira-accent);
+}
+.mira-app .mira-reply-content {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--mira-text-1);
+  word-break: break-word;
+  white-space: normal;
+}
+.mira-app .mira-reply-nested {
+  margin-left: 20px;
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--mira-line-soft);
+}
+
+/* ── source tag ── */
+.mira-app .src-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--mira-font-en);
+  letter-spacing: 0.04em;
+  background: var(--mira-bg-2);
+  color: var(--mira-text-2);
+  border: 1px solid var(--mira-line);
+}
+.mira-app .src-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--mira-text-3);
+}
+.mira-app .src-tag.logseq .src-dot { background: var(--mira-src-logseq); }
+.mira-app .src-tag.mobile .src-dot { background: var(--mira-src-mobile); }
+.mira-app .src-tag.tg .src-dot { background: var(--mira-src-tg); }
+.mira-app .src-tag.rss .src-dot { background: var(--mira-src-rss); }
+.mira-app .src-tag.ai .src-dot { background: var(--mira-src-ai); }
+
+/* ── wiki link ── */
+.mira-app .wiki-link {
+  color: var(--mira-accent);
+  cursor: pointer;
+  text-decoration: none;
+  border-bottom: 1px dashed var(--mira-accent-line);
+  padding-bottom: 1px;
+}
+.mira-app .wiki-link:hover {
+  background: var(--mira-accent-soft);
+}
+
+/* ── empty state ── */
+.mira-app .empty-state {
+  text-align: center;
+  padding: 80px 20px;
+  color: var(--mira-text-2);
+  font-size: 13px;
+}
+
+/* ── icon button ── */
+.mira-app .mira-icon-btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  cursor: pointer;
+  color: var(--mira-text-2);
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+  flex-shrink: 0;
+}
+.mira-app .mira-icon-btn:hover,
+.mira-app .mira-icon-btn:active {
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+}
+.mira-app .mira-icon-btn-vertical {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+/* ── ⋮ menu (dropdown) ── */
+.mira-app .mira-menu-wrap {
+  position: relative;
+}
+.mira-app .mira-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 160px;
+  background: var(--mira-bg-1);
+  border: 1px solid var(--mira-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  padding: 4px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mira-app .mira-menu-item {
+  background: transparent;
+  border: none;
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 5px;
+  color: var(--mira-text-1);
+  font-size: 14px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s;
+}
+.mira-app .mira-menu-item:hover,
+.mira-app .mira-menu-item:active {
+  background: var(--mira-bg-2);
+}
+.mira-app .mira-menu-item.danger {
+  color: var(--mira-conflict);
+}
+.mira-app .mira-menu-item.danger:hover {
+  background: var(--mira-conflict-soft);
+}
+
+/* ── block-line（FullContent 模式）── */
+.mira-app .mira-block-line {
+  position: relative;
+}
+.mira-app .mira-block-line .mira-menu-wrap {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.mira-app .mira-block-line:hover .mira-menu-wrap {
+  opacity: 1;
+}
+@media (hover: none) {
+  /* 觸控裝置一律顯示 ⋮ */
+  .mira-app .mira-block-line .mira-menu-wrap {
+    opacity: 1;
+  }
+}
+.mira-app .mira-menu-wrap:has(.mira-menu) { opacity: 1 !important; }
+
+/* ── edit textarea ── */
+.mira-app .mira-edit-textarea {
+  width: 100%;
+  background: var(--mira-bg-0);
+  border: 1px solid var(--mira-accent-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--mira-text-1);
+  resize: vertical;
+  outline: none;
+}
+.mira-app .mira-edit-textarea:focus {
+  border-color: var(--mira-accent);
+}
+.mira-app .mira-edit-textarea::placeholder {
+  color: var(--mira-text-3);
+}
+.mira-app .mira-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+/* ── markdown toolbar ── */
+.mira-app .mira-md-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--mira-bg-2);
+  border: 1px solid var(--mira-line);
+  border-bottom: none;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  flex-wrap: wrap;
+}
+/* compact 模式：給 PostComposer 的 actions 列 inline 用 */
+.mira-app .mira-md-toolbar.compact {
+  padding: 0;
+  background: transparent;
+  border: none;
+  gap: 2px;
+}
+.mira-app .mira-md-btn {
+  background: transparent;
+  border: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--mira-text-2);
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+  padding: 0;
+  line-height: 1;
+}
+.mira-app .mira-md-btn:hover,
+.mira-app .mira-md-btn:active {
+  background: var(--mira-bg-3);
+  color: var(--mira-text-1);
+}
+.mira-app .mira-md-btn em {
+  font-style: italic;
+  font-family: serif;
+}
+.mira-app .mira-md-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--mira-text-3);
+  font-family: var(--mira-font-en);
+}
+/* toolbar 之後的 textarea 接續成一塊 */
+.mira-app .mira-md-toolbar + .mira-edit-textarea {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top: none;
+}
+
+/* ── kbd 提示 ── */
+.mira-app .mira-kbd {
+  font-size: 11px;
+  color: var(--mira-text-3);
+  font-family: var(--mira-font-en);
+}
+
+/* ── messages ── */
+.mira-app .mira-msg-error {
+  font-size: 12px;
+  color: var(--mira-conflict);
+}
+.mira-app .mira-error {
+  padding: 16px;
+  color: var(--mira-conflict);
+  font-size: 14px;
+}
+
+/* ── buttons ── */
+.mira-app .mira-btn-primary {
+  background: var(--mira-accent);
+  border: none;
+  color: var(--mira-bg-0);
+  font-size: 13px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 600;
+  font-family: inherit;
+  transition: opacity 0.12s, background 0.12s;
+}
+.mira-app .mira-btn-primary:hover {
+  opacity: 0.9;
+}
+.mira-app .mira-btn-primary:disabled,
+.mira-app .mira-btn-primary.disabled {
+  background: var(--mira-bg-3);
+  color: var(--mira-text-3);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.mira-app .mira-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--mira-line);
+  color: var(--mira-text-2);
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.mira-app .mira-btn-ghost:hover {
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+}
+
+/* ── Mira 思考中（AI reply pending）── */
+.mira-app .mira-thinking {
+  opacity: 0.7;
+}
+.mira-app .mira-thinking-dots::after {
+  content: '⋯';
+  display: inline-block;
+  animation: mira-think-dots 1.4s infinite;
+}
+@keyframes mira-think-dots {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+/* ── skeleton loader ── */
+.mira-app .mira-skel {
+  height: 60px;
+  background: linear-gradient(
+    90deg,
+    var(--mira-bg-1) 0%,
+    var(--mira-bg-2) 50%,
+    var(--mira-bg-1) 100%
+  );
+  background-size: 200% 100%;
+  animation: mira-skel-shimmer 1.4s ease-in-out infinite;
+  border-radius: 6px;
+}
+@keyframes mira-skel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── rel time ── */
+.mira-app .mira-rel-time {
+  cursor: default;
+}
+
+/* ── Wiki detail (7B.3g 樹狀渲染) ── */
+/* .mira-md 已在 §190+ 定義整套 markdown 樣式（河道+wiki 共用），這裡只加 wiki 細節頁的「不破版」保護 */
+.mira-app .mira-wiki-detail {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* 防止長 cypher binding 字串 / URL 撐爆右邊界 */
+.mira-app .mira-wiki-detail .mira-md li,
+.mira-app .mira-wiki-detail .mira-md p {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* wiki h2/h3 加底線分隔，更像文章 */
+.mira-app .mira-wiki-detail .mira-md h2 {
+  border-bottom: 1px solid var(--mira-line-soft);
+  padding-bottom: 4px;
+}
+
+/* ── Composer popup (P0 #5c 編輯器放大) ── */
+.mira-app .mira-composer-expand {
+  font-size: 18px;
+  padding: 0 8px;
+  cursor: pointer;
+  color: var(--mira-text-3);
+}
+.mira-app .mira-composer-expand:hover {
+  color: var(--mira-text-1);
+}
+
+/* backdrop 蓋全頁 + 居中 */
+.mira-composer-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+/* popup card 大編輯區 */
+.mira-composer-popup {
+  background: var(--mira-bg-1);
+  border: 1px solid var(--mira-line);
+  border-radius: var(--mira-radius-lg);
+  width: min(800px, 100%);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--mira-font-zh);
+  color: var(--mira-text-1);
+}
+
+.mira-composer-popup-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--mira-line);
+}
+
+.mira-composer-popup-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.mira-composer-popup-textarea {
+  flex: 1;
+  min-height: 320px;
+  padding: 16px;
+  background: transparent;
+  color: var(--mira-text-1);
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.mira-composer-popup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--mira-line);
+  background: var(--mira-bg-0);
+}
+
+/* ══════════════════════════════════════════════════════
+ * 側邊欄殼版面（§5.2 v2.1 + §3.7.4）
+ * 桌機：左固定側邊欄 + 右內容區
+ * 手機（<768px）：底部固定 tab bar
+ * ══════════════════════════════════════════════════════ */
+
+/* 頂部 SiteNav 在 Mira 頁固定（不動全站 SiteNav 組件，只在 mira layout 包一層）*/
+.mira-topnav-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: var(--mira-bg-0);
+}
+
+.mira-app.mira-shell {
+  display: flex;
+  align-items: stretch;
+  max-width: 100vw;
+  overflow-x: clip; /* 殼層級防橫向溢出（wiki 長內容撐破時不產生整頁橫卷） */
+  /* min-height 由 .mira-app 提供（calc(100vh - 73px)）*/
+}
+
+.mira-shell-content {
+  flex: 1;
+  min-width: 0; /* 防 flex child 撐破 */
+  max-width: 100%;
+  overflow-x: hidden; /* 防子頁內容（長 URL / 未渲染模板）撐破橫向 */
+}
+
+/* 子頁外層：不重設 background / min-height（殼已提供），只當內容容器 */
+.mira-page {
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere; /* 長字串強制斷行，不撐破寬度 */
+}
+
+/* ── 側邊欄（桌機左欄）── */
+.mira-sidebar {
+  flex: 0 0 200px;
+  width: 200px;
+  border-right: 1px solid var(--mira-line);
+  background: var(--mira-bg-0);
+  padding: 20px 12px;
+  position: sticky;
+  top: 73px; /* SiteNav 高度 */
+  align-self: flex-start;
+  height: calc(100vh - 73px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mira-sidebar-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 16px;
+  text-decoration: none;
+  color: var(--mira-text-1);
+  border-bottom: 1px solid var(--mira-line-soft);
+  margin-bottom: 8px;
+}
+
+.mira-sidebar-logo-icon {
+  font-size: 24px;
+}
+
+.mira-sidebar-logo-text {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.mira-sidebar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mira-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--mira-radius);
+  text-decoration: none;
+  color: var(--mira-text-2);
+  font-size: 15px;
+  transition: background 0.12s, color 0.12s;
+  cursor: pointer;
+}
+
+.mira-sidebar-item:hover {
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+}
+
+.mira-sidebar-item.is-active {
+  background: var(--mira-accent-soft);
+  color: var(--mira-text-1);
+  font-weight: 600;
+}
+
+.mira-sidebar-item.is-planned {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mira-sidebar-item.is-planned:hover {
+  background: transparent;
+  color: var(--mira-text-2);
+}
+
+.mira-sidebar-icon {
+  font-size: 18px;
+  width: 22px;
+  text-align: center;
+  flex: 0 0 auto;
+}
+
+.mira-sidebar-label {
+  flex: 1;
+}
+
+.mira-sidebar-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  background: var(--mira-bg-3);
+  color: var(--mira-text-3);
+  border-radius: 3px;
+}
+
+/* ── 手機：側邊欄變底部 tab bar ── */
+@media (max-width: 768px) {
+  .mira-app.mira-shell {
+    flex-direction: column;
+  }
+
+  .mira-sidebar {
+    flex: none;
+    width: 100vw;
+    max-width: 100vw;
+    box-sizing: border-box;
+    height: auto;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    top: auto;
+    z-index: 50;
+    flex-direction: row;
+    border-right: none;
+    border-top: 1px solid var(--mira-line);
+    padding: 0;
+    gap: 0;
+    background: var(--mira-bg-0); /* 不透明，內容滾到底時不透出 */
+  }
+
+  /* tab 文字過長不撐破：縮小 + 不換行 */
+  .mira-sidebar-list > li {
+    min-width: 0;
+  }
+
+  .mira-sidebar-logo {
+    display: none; /* 手機底部 tab 不放 logo */
+  }
+
+  .mira-sidebar-list {
+    flex-direction: row;
+    width: 100%;
+    gap: 0;
+  }
+
+  .mira-sidebar-list > li {
+    flex: 1;
+  }
+
+  .mira-sidebar-item {
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 4px;
+    border-radius: 0;
+    font-size: 11px;
+    justify-content: center;
+  }
+
+  .mira-sidebar-item.is-active {
+    background: transparent;
+    color: var(--mira-accent);
+  }
+
+  .mira-sidebar-icon {
+    font-size: 20px;
+    width: auto;
+  }
+
+  .mira-sidebar-label {
+    flex: none;
+  }
+
+  .mira-sidebar-badge {
+    display: none; /* 手機 tab 空間小，planned 只靠 opacity 表示 */
+  }
+
+  /* 底部 tab bar 不擋內容 */
+  .mira-shell-content {
+    padding-bottom: 64px;
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+ * 專案總管 dashboard（§3.9.4）
+ * ══════════════════════════════════════════════════════ */
+
+.mira-proj-header {
+  padding: 24px 0 16px;
+  border-bottom: 1px solid var(--mira-line);
+  margin-bottom: 16px;
+}
+
+.mira-proj-title {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--mira-text-1);
+  margin: 0;
+}
+
+.mira-proj-sub {
+  color: var(--mira-text-3);
+  font-size: 14px;
+  margin: 6px 0 14px;
+}
+
+.mira-proj-sort {
+  display: flex;
+  gap: 8px;
+}
+
+.mira-proj-sort-btn {
+  padding: 6px 14px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-line);
+  background: var(--mira-bg-1);
+  color: var(--mira-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.mira-proj-sort-btn:hover {
+  border-color: var(--mira-text-4);
+}
+
+.mira-proj-sort-btn.is-active {
+  background: var(--mira-accent-soft);
+  border-color: var(--mira-accent-line);
+  color: var(--mira-text-1);
+}
+
+.mira-proj-loading,
+.mira-proj-empty {
+  color: var(--mira-text-3);
+  padding: 32px 0;
+  text-align: center;
+}
+
+.mira-proj-error {
+  border-color: var(--mira-conflict);
+  background: var(--mira-conflict-soft);
+}
+
+.mira-proj-error-hint {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--mira-text-3);
+}
+
+.mira-proj-grid {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 40px;
+}
+
+.mira-proj-card {
+  padding: 16px 18px;
+}
+
+.mira-proj-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mira-proj-name {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--mira-text-1);
+}
+
+.mira-proj-time {
+  font-size: 12px;
+  color: var(--mira-text-4);
+  flex: 0 0 auto;
+}
+
+.mira-proj-path {
+  font-size: 12px;
+  color: var(--mira-text-4);
+  margin: 2px 0 12px;
+  word-break: break-all;
+}
+
+.mira-proj-bar {
+  height: 6px;
+  background: var(--mira-bg-3);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.mira-proj-bar-fill {
+  height: 100%;
+  background: var(--mira-accent);
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+
+.mira-proj-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--mira-text-3);
+}
+
+.mira-proj-pct {
+  font-weight: 700;
+  color: var(--mira-text-1);
+}
+
+.mira-proj-chip {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.mira-chip-leo {
+  background: oklch(0.78 0.07 160 / 0.18);
+  color: oklch(0.85 0.08 160);
+}
+
+.mira-chip-ai {
+  background: var(--mira-accent-soft);
+  color: var(--mira-accent);
+}
+
+.mira-chip-blocked {
+  background: var(--mira-conflict-soft);
+  color: var(--mira-conflict);
+}
+
+.mira-proj-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  margin-left: 8px;
+  background: var(--mira-bg-3);
+  color: var(--mira-text-4);
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.mira-proj-uncloned {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.mira-proj-uncloned-hint {
+  font-size: 13px;
+  color: var(--mira-text-4);
+}
+
+.mira-proj-clone-btn {
+  padding: 6px 14px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-accent-line);
+  background: var(--mira-accent-soft);
+  color: var(--mira-accent);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+
+.mira-proj-clone-btn:hover:not(:disabled) {
+  background: var(--mira-accent);
+  color: var(--mira-bg-0);
+}
+
+.mira-proj-clone-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mira-proj-nosdd {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--mira-text-4);
+  font-style: italic;
+}
+
+/* 待辦 outliner（Repo 父 → 河道偵測到的 todo 子）*/
+.mira-proj-todo-list {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 0 0 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mira-proj-todo-item {
+  font-size: 13px;
+  color: var(--mira-text-2);
+  line-height: 1.5;
+  padding: 4px 8px;
+  background: var(--mira-bg-2);
+  border-radius: var(--mira-radius-sm);
+  border-left: 2px solid var(--mira-accent-line);
+}
+
+.mira-proj-todo-dot {
+  color: var(--mira-accent);
+}
+
+.mira-proj-todo-src {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--mira-accent);
+  text-decoration: none;
+  opacity: 0.7;
+}
+
+.mira-proj-todo-src:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+.mira-proj-new-group {
+  margin-top: 16px;
+  border: 1px dashed var(--mira-line);
+}
+
+.mira-proj-new-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--mira-text-1);
+  margin-bottom: 8px;
+}
+
+.mira-proj-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mira-proj-add {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mira-proj-add-input {
+  background: var(--mira-bg-1);
+  border: 1px solid var(--mira-line);
+  border-radius: var(--mira-radius-sm);
+  color: var(--mira-text-1);
+  font-size: 13px;
+  padding: 6px 10px;
+  width: 220px;
+  max-width: 48vw;
+}
+
+.mira-proj-add-input::placeholder {
+  color: var(--mira-text-4);
+}
+
+.mira-proj-add-btn {
+  padding: 6px 12px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-accent-line);
+  background: var(--mira-accent-soft);
+  color: var(--mira-accent);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mira-proj-add-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Deep-link 目標卡片高亮（#3 引用跳轉）────────────────────── */
+.mira-post-flash {
+  animation: mira-flash 2.2s ease-out;
+}
+@keyframes mira-flash {
+  0%   { box-shadow: 0 0 0 2px var(--mira-accent); background: var(--mira-accent-soft); }
+  100% { box-shadow: 0 0 0 0 transparent; background: var(--mira-bg-1); }
+}
+
+/* ── 河道頂欄 + day picker（#2）────────────────────────────── */
+.mira-feed-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 12px;
+  flex-wrap: wrap;
+}
+.mira-daypicker-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.mira-daypicker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-line);
+  background: var(--mira-bg-2);
+  color: var(--mira-text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.mira-daypicker-btn:hover { border-color: var(--mira-accent-line); }
+.mira-daypicker-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1100;
+  background: var(--mira-bg-2);
+  border: 1px solid var(--mira-line);
+  border-radius: var(--mira-radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  padding: 10px;
+}
+.mira-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--mira-text-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+.mira-cal-nav {
+  background: transparent;
+  border: none;
+  color: var(--mira-text-2);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 6px;
+}
+.mira-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.mira-cal-dow {
+  font-size: 11px;
+  color: var(--mira-text-4);
+  text-align: center;
+  padding: 2px 0;
+}
+.mira-cal-day {
+  aspect-ratio: 1;
+  min-width: 30px;
+  border: none;
+  background: transparent;
+  color: var(--mira-text-2);
+  font-size: 12px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.mira-cal-day:hover { background: var(--mira-bg-3); }
+.mira-cal-day.has-posts { color: var(--mira-accent); font-weight: 600; }
+.mira-cal-day.is-selected { background: var(--mira-accent); color: #1a1a18; }
+.mira-cal-day.is-empty { visibility: hidden; }
+.mira-daychip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--mira-radius-sm);
+  background: var(--mira-accent-soft);
+  border: 1px solid var(--mira-accent-line);
+  color: var(--mira-accent);
+  font-size: 13px;
+}
+.mira-daychip button {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0;
+}
+
+/* ── 側邊欄搜尋框（#1）────────────────────────────────────── */
+.mira-sidebar-search {
+  margin: 8px 6px 4px;
+}
+.mira-sidebar-search input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-line);
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+  font-size: 13px;
+}
+.mira-sidebar-search input::placeholder { color: var(--mira-text-4); }
+.mira-sidebar-search input:focus {
+  outline: none;
+  border-color: var(--mira-accent-line);
+}
+/* 桌機：用輸入框，隱藏放大鏡 icon */
+.mira-sidebar-search-icon { display: none; }
+
+/* ── 搜尋結果頁（#1）──────────────────────────────────────── */
+.mira-search-form {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+.mira-search-input {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-line);
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+  font-size: 15px;
+}
+.mira-search-input:focus { outline: none; border-color: var(--mira-accent-line); }
+.mira-search-result {
+  display: block;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  background: var(--mira-bg-1);
+  border: 1px solid var(--mira-line);
+  border-radius: var(--mira-radius-sm);
+  text-decoration: none;
+  color: inherit;
+}
+.mira-search-result:hover { border-color: var(--mira-accent-line); }
+.mira-search-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--mira-text-4);
+  margin-bottom: 6px;
+}
+.mira-search-score {
+  color: var(--mira-accent);
+  font-variant-numeric: tabular-nums;
+}
+.mira-search-snippet { color: var(--mira-text-2); font-size: 14px; line-height: 1.6; }
+.mira-search-section-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mira-text-3);
+  margin: 0 0 8px;
+}
+.mira-search-llm-btn {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px dashed var(--mira-accent-line);
+  background: var(--mira-accent-soft);
+  color: var(--mira-accent);
+  font-size: 14px;
+  cursor: pointer;
+}
+.mira-search-llm-btn:hover { background: var(--mira-bg-3); }
+.mira-search-llm-btn:disabled { opacity: 0.6; cursor: default; }
+.mira-search-vec-toggle {
+  background: transparent;
+  border: none;
+  color: var(--mira-text-3);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+.mira-search-vec-toggle:hover { color: var(--mira-text-1); }
+
+/* ── Chatbot 對話面板（#4）────────────────────────────────── */
+/* 單頁模式（/mira/chat，手機）：填滿可用高度，輸入框固定底部不滿出 */
+.mira-chat-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 73px); /* 扣掉 SiteNav */
+  min-height: 0;
+}
+.mira-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0; /* 關鍵：讓內部 log 能 scroll 而非把輸入框推出視窗 */
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+}
+.mira-chat.is-compact { max-width: none; }
+.mira-chat-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mira-chat-msg { display: flex; gap: 10px; max-width: 88%; }
+.mira-chat-msg.is-user { align-self: flex-end; flex-direction: row-reverse; }
+.mira-chat-bubble {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.mira-chat-msg.is-user .mira-chat-bubble {
+  background: var(--mira-accent-soft);
+  border: 1px solid var(--mira-accent-line);
+  color: var(--mira-text-1);
+}
+.mira-chat-msg.is-mira .mira-chat-bubble {
+  background: var(--mira-bg-2);
+  border: 1px solid var(--mira-line);
+  color: var(--mira-text-1);
+}
+.mira-chat-sources {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mira-line-soft);
+  font-size: 12px;
+  color: var(--mira-text-4);
+}
+.mira-chat-sources a { color: var(--mira-src-logseq); text-decoration: none; }
+.mira-chat-input-row {
+  display: flex;
+  gap: 8px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--mira-line);
+}
+.mira-chat-input {
+  flex: 1;
+  resize: none;
+  padding: 10px 14px;
+  border-radius: var(--mira-radius-sm);
+  border: 1px solid var(--mira-line);
+  background: var(--mira-bg-2);
+  color: var(--mira-text-1);
+  font-size: 14px;
+  font-family: inherit;
+}
+.mira-chat-input:focus { outline: none; border-color: var(--mira-accent-line); }
+
+/* ── 右側常駐對話 dock（桌機；所有頁簽都在）────────────────── */
+/* 收合態：dock 本身不佔版面寬度，FAB 用 fixed 浮右下 */
+.mira-chat-dock {
+  flex: 0 0 0;
+  width: 0;
+}
+/* 收合：圓形 FAB（fixed 浮在右下，不擠內容）*/
+.mira-chat-dock-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 80;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid var(--mira-accent-line);
+  background: var(--mira-accent-soft);
+  color: var(--mira-text-1);
+  font-size: 22px;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+.mira-chat-dock-fab:hover { background: var(--mira-bg-3); }
+/* 展開：成為 shell 第三欄（in-flow），把中間內容擠窄，不遮蔽 */
+.mira-chat-dock.is-open {
+  flex: 0 0 380px;
+  width: 380px;
+  align-self: flex-start;
+  position: sticky;
+  top: 73px;
+  height: calc(100vh - 73px);
+  display: flex;
+  flex-direction: column;
+  background: var(--mira-bg-1);
+  border-left: 1px solid var(--mira-line);
+  overflow: hidden;
+}
+.mira-chat-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--mira-line);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mira-text-1);
+}
+.mira-chat-dock-close {
+  background: transparent;
+  border: none;
+  color: var(--mira-text-3);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.mira-chat-dock-close:hover { color: var(--mira-text-1); }
+/* dock 內的 chat：填滿面板剩餘高度 */
+.mira-chat-dock .mira-chat {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 8px;
+}
+
+/* 手機：dock 完全隱藏（改用 sidebar「對話」tab → /mira/chat 單頁）*/
+@media (max-width: 768px) {
+  .mira-chat-dock { display: none; }
+  /* 單頁 chat 高度扣掉底部 tab bar，輸入框不被擋 */
+  .mira-chat-page { height: calc(100vh - 73px - 56px); }
+
+  /* 手機底部 bar 太窄 → 搜尋輸入框改成放大鏡 icon（leo 2026-05-23）*/
+  .mira-sidebar-search { display: none; }
+  .mira-sidebar-search-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 44px;
+    font-size: 20px;
+    text-decoration: none;
+    color: var(--mira-text-2);
+    border-right: 1px solid var(--mira-line-soft);
+  }
+  .mira-sidebar-search-icon.is-active { color: var(--mira-accent); }
+}

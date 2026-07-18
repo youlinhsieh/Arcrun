@@ -1,0 +1,7 @@
+name: custom-node
+flow:
+  - "input >> ON_SUCCESS >> 我的轉換器"
+config:
+  我的轉換器:
+    component: string_ops
+    operation: upper

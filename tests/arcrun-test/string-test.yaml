@@ -1,0 +1,7 @@
+name: string-test
+flow:
+  - "input >> ON_SUCCESS >> process"
+config:
+  process:
+    component: string_ops
+    operation: "{{operation}}"

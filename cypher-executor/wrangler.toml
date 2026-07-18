@@ -1,0 +1,165 @@
+name = "arcrun-cypher-executor"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+# global_fetch_strictly_public：讓 fetch() 走公網「前門」，解 self-hosted 的 same-zone 1042
+#   （credential-primitives-wasm Phase 7，2026-06-06）。
+#   病因（官方 docs）：self-hosted 的 cypher 與 auth worker 同在 {sub}.workers.dev zone，
+#   cypher fetch auth 屬 same-zone fetch，CF 預設擋（1042）。官方 cypher 在 cypher.arcrun.dev、
+#   打 auth 的 *.workers.dev 屬跨 zone 故不踩。此 flag 讓 same-zone fetch 改走公網前門 → 同 zone 也通。
+#   安全（已查證官方 docs）：唯一副作用是「Worker fetch 自己 hostname 會 self-loop」，
+#   但 cypher 只打外部 API + sibling auth worker（皆非自己 hostname）→ 不 self-loop。
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[[kv_namespaces]]
+binding = "EXEC_CONTEXT"
+id = "616967a852eb450a8c01731f71ac8edd"
+
+[[kv_namespaces]]
+binding = "WEBHOOKS"
+id = "4d23ccd418414a729bd533ba8e3b341f"
+
+[[kv_namespaces]]
+binding = "CREDENTIALS_KV"
+id = "e7f4320f88d343f187e35e3543dd74c9"
+
+[[kv_namespaces]]
+binding = "ANALYTICS_KV"
+id = "a43b7997c8e54a34886c2995a853c720"
+
+[[kv_namespaces]]
+binding = "RECIPES"
+id = "9cf9db905c6241f78503199e58b2ffe0"
+
+[[kv_namespaces]]
+binding = "USERS_KV"
+id = "25bef01d079148919578894434d58c4d"
+
+[[kv_namespaces]]
+binding = "SESSIONS_KV"
+id = "455d0505c7534883a4d4985ab8295857"
+
+# credential-store-migration T2/T5（D19）：credential 目錄表（不含密文）。
+# 與 KBDB base 共用同一顆 arcrun-kbdb D1（比照 kbdb/wrangler.toml 同一個 database id）。
+# self-hosted：deploy.ts injectWranglerConfig 對任何 toml 內的 database_id 賦值行一律注入
+# ctx.d1DatabaseId（既有機制，見 kbdb/wrangler.toml 同款註解），本檔沿用不需額外改 deploy.ts。
+[[d1_databases]]
+binding = "CREDENTIALS_DB"
+database_name = "arcrun-kbdb"
+database_id = "0c580910-e00b-4f8e-9c57-ac54ea52242f"  # 官方 prod D1（arcrun-kbdb）；self-hosted 由上述機制注入用戶自己的 id
+
+# 2026-06-04：移除 WASM_BUCKET R2 binding。R2 wasm 路徑早已 dead（平台零件 = 獨立 Worker，
+# 不從 R2 動態讀），保留只會誤導且 R2 需綁信用卡，與 open source 零費用核心衝突。
+# SDD: .agents/specs/component-registry-canon/tasks.md Phase 1.5（registry 已於 2026-05-07 移除，此為 cypher-executor 補清）
+
+[ai]
+binding = "AI"
+
+[[services]]
+binding = "SVC_IF_CONTROL"
+service = "arcrun-if-control"
+
+[[services]]
+binding = "SVC_SWITCH"
+service = "arcrun-switch"
+
+[[services]]
+binding = "SVC_FOREACH_CONTROL"
+service = "arcrun-foreach-control"
+
+[[services]]
+binding = "SVC_FILTER"
+service = "arcrun-filter"
+
+[[services]]
+binding = "SVC_MERGE"
+service = "arcrun-merge"
+
+[[services]]
+binding = "SVC_TRY_CATCH"
+service = "arcrun-try-catch"
+
+[[services]]
+binding = "SVC_WAIT"
+service = "arcrun-wait"
+
+[[services]]
+binding = "SVC_SET"
+service = "arcrun-set"
+
+[[services]]
+binding = "SVC_ARRAY_OPS"
+service = "arcrun-array-ops"
+
+[[services]]
+binding = "SVC_STRING_OPS"
+service = "arcrun-string-ops"
+
+[[services]]
+binding = "SVC_NUMBER_OPS"
+service = "arcrun-number-ops"
+
+[[services]]
+binding = "SVC_DATE_OPS"
+service = "arcrun-date-ops"
+
+[[services]]
+binding = "SVC_VALIDATE_JSON"
+service = "arcrun-validate-json"
+
+# ai_transform_compile / ai_transform_run 已於 Phase 2（2026-05-29）刪除
+# （Arcrun 是 AI 呼叫的工具，工作流不該內嵌 AI 節點）。對應 worker 已 wrangler delete，
+# service binding 一併移除（否則 deploy 報 referenced Worker not found）。
+
+[vars]
+ENVIRONMENT = "production"
+# MULTI_TENANT = "true"
+# ENCRYPTION_KEY 透過 wrangler secret set 設定
+
+# credential-store-migration T3（§2.3 寫入路徑需要的 token+account id）：
+#   CF_SECRETS_API_TOKEN 是機密，透過 `wrangler secret put CF_SECRETS_API_TOKEN` 設定（不進 toml）。
+#   CF_ACCOUNT_ID 非機密（帳號識別碼，不是憑證），比照 WORKER_SUBDOMAIN 由 deploy.ts 自動注入
+#   （injectWranglerConfig 新增 CF_ACCOUNT_ID 注入，ctx.accountId 是 init/update 早就有的值）。
+CF_ACCOUNT_ID = ""
+
+# Component worker subdomain（workers.dev 帳號 subdomain）
+# cypher-executor fetch component worker 一律走 arcrun-{name}.{WORKER_SUBDOMAIN}.workers.dev
+# 避開同 zone (*.arcrun.dev) 自循環死鎖，見 arcrun.md P0 #9（2026-05-13）
+# Self-hosted fork：改成自己的 CF 帳號 subdomain（Workers & Pages → 你的帳號 → subdomain settings）
+WORKER_SUBDOMAIN = "uncle6-me"
+
+# KBDB 基本盤對外 URL（cypher→KBDB：proxy /kbdb/*、recipe-stats、recipe fragment）。
+# 現役 = arcrun-kbdb（workers.dev，無 auth、不需 token）。舊的 kbdb.finally.click 是 inkstone 遺留已死。
+# Self-hosted fork：改成自己部署的 arcrun-kbdb.<你的subdomain>.workers.dev。
+KBDB_BASE_URL = "https://arcrun-kbdb.uncle6-me.workers.dev"
+
+# console 固定租戶字串（Arcrun#3 發現②，routes/console-auth.ts）。非機密——self-hosted
+# 架構本就是明碼 namespace。console 登入後端一律用這個字串打 /kbdb/*、/workflows/search
+# （登入系統只擋外人看頁面，不做多租戶）。Self-hosted fork：改成你自己資料實際所在的租戶字串。
+CONSOLE_TENANT = "leo"
+
+# Portal session TTL 秒數（portal-auth P2，#24/#25，routes/portal.ts）。預設 7 天（604800）——
+# issue 要求比 console 30 天短效。停用帳號的即時性不靠這個 TTL（每請求回讀 user record）。
+PORTAL_SESSION_TTL = "604800"
+
+# Portal 工作流頁可見性（portal-auth P3，design D-8 定案）：admin（預設）/ all / off。
+# 唯讀 list＋最近執行、不開 trigger；enforce 在 /portal/data/workflows 路由層。
+PORTAL_SHOW_WORKFLOWS = "admin"
+
+# 駕駛艙「等你的事」活資料源（fix/console-dashboard-live-data，2026-07-07）：
+# InkStoneCo sprint 檔「## 等 leo 清單」（progress-guard 每日維護）——KBDB dash_wait 沒有
+# 活的維護管線（07-04 之後沒人寫、銷案不同步），不再當首選資料源。
+# ⚠ 還需 `wrangler secret put GITEA_TOKEN`（建議唯讀 scope）才會啟用；缺 token → dashboard
+# 「等你的事」fallback dash_wait 並誠實標 age/stale。Self-hosted fork：清空 GITEA_BASE_URL 即整段停用。
+GITEA_BASE_URL = "https://git.uncle6.me"
+GITEA_SPRINT_REPO = "Leo/InkStoneCo"
+GITEA_SPRINT_DIR = "system-dev/docs/3-specs/autonomy-dispatch"
+
+[[routes]]
+pattern = "cypher.arcrun.dev/*"
+zone_name = "arcrun.dev"
+
+# Cron triggers — 每分鐘 tick，scheduled handler 掃 WEBHOOKS KV 找註冊 cron_expr 的 workflow
+# 對應 arcrun.md 三-A P1 #3 / src/scheduled.ts
+[triggers]
+crons = ["* * * * *"]

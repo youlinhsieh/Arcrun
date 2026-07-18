@@ -1,0 +1,11 @@
+name: error-routing
+flow:
+  - "input >> ON_SUCCESS >> risky"
+  - "risky >> ON_FAIL >> fallback"
+config:
+  risky:
+    component: http_request
+    method: GET
+  fallback:
+    component: string_ops
+    operation: upper

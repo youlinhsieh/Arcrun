@@ -1,0 +1,11 @@
+name = "arcrun-wait"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "wait"
+
+[[routes]]
+pattern = "wait.arcrun.dev/*"
+zone_name = "arcrun.dev"

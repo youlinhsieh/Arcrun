@@ -1,0 +1,11 @@
+name = "arcrun-switch"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "switch"
+
+[[routes]]
+pattern = "switch.arcrun.dev/*"
+zone_name = "arcrun.dev"

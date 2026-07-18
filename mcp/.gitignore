@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.wrangler/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.env
+.env.*
+!.env.example
+dev/
+
+# Kiro IDE spec files (internal planning artifacts)
+.kiro/
+
+.swarm/
+ruvector.db

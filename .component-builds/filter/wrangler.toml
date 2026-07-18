@@ -1,0 +1,11 @@
+name = "arcrun-filter"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "filter"
+
+[[routes]]
+pattern = "filter.arcrun.dev/*"
+zone_name = "arcrun.dev"

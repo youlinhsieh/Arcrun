@@ -1,0 +1,11 @@
+name = "arcrun-number-ops"
+main = "src/index.ts"
+compatibility_date = "2025-02-19"
+workers_dev = true
+
+[vars]
+COMPONENT_ID = "number_ops"
+
+[[routes]]
+pattern = "number-ops.arcrun.dev/*"
+zone_name = "arcrun.dev"

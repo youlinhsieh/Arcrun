@@ -1,0 +1,6 @@
+name: bad-component
+flow:
+  - "input >> ON_SUCCESS >> nonexistent"
+config:
+  nonexistent:
+    component: does_not_exist

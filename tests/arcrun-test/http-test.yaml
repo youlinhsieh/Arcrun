@@ -1,0 +1,7 @@
+name: http-test
+flow:
+  - "input >> ON_SUCCESS >> fetch"
+config:
+  fetch:
+    component: http_request
+    method: GET

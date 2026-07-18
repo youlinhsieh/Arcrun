@@ -48,3 +48,6 @@ scripts/__pycache__/
 # D1 備份/匯出（wrangler d1 export 產物，含整庫全量資料=機敏，絕不 commit）
 *.sql
 backup-*.sql
+
+# GitHub 公開 mirror 工作目錄(publish-github.sh 產物)
+.github-public/

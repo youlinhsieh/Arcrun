@@ -231,7 +231,7 @@ function makeFakeEnv(overrides: Record<string, unknown> = {}): ArcrunHostEnv {
   return {
     CREDENTIALS_KV: fakeKv,
     RECIPES: fakeKv,
-    ENCRYPTION_KEY: 'deadbeef'.repeat(8),
+    CF_SECRETS_API_TOKEN: 'fake-cf-token',
     ...overrides,
   };
 }
@@ -249,11 +249,10 @@ describe('createArcrunHostFunctions — secret_get', () => {
     await expect(hostFns.secret_get!('CRED_NOT_SET')).resolves.toBeNull();
   });
 
-  it('非 CRED_ 前綴 → 一律拒絕回 null（即使 env 上真的有這個值，如 ENCRYPTION_KEY）', async () => {
+  it('非 CRED_ 前綴 → 一律拒絕回 null（即使 env 上真的有這個值，如 CF_SECRETS_API_TOKEN）', async () => {
     const env = makeFakeEnv();
     const hostFns = createArcrunHostFunctions(env, 'ak_test');
-    // ENCRYPTION_KEY 是 worker 自己的機密，WASM 不該透過 secret_get 拿到（安全邊界）
-    await expect(hostFns.secret_get!('ENCRYPTION_KEY')).resolves.toBeNull();
+    // CF_SECRETS_API_TOKEN 是 worker 自己的機密，WASM 不該透過 secret_get 拿到（安全邊界）
     await expect(hostFns.secret_get!('CF_SECRETS_API_TOKEN')).resolves.toBeNull();
   });
 
@@ -266,7 +265,7 @@ describe('createArcrunHostFunctions — secret_get', () => {
 
 describe('u6u.secret_get — WASI import wiring', () => {
   // 誠實註記（撞牆記錄）：vitest-pool-workers 環境的 WebAssembly 支援 JSPI，hostWrap() 因此把
-  // secret_get（以及既有的 kv_get / crypto_decrypt 等所有 async host function）包成
+  // secret_get（以及既有的 kv_get / crypto_sign_rs256 等所有 async host function）包成
   // `WebAssembly.Suspending` 物件而非一般函式——這類物件設計上只能當 WASM import 綁定使用，
   // 不能在 JS 端直接 `fn(...)` 呼叫（會拋 "is not a function"）。用 probe 測試證實
   // kv_get 的 import 同樣是 `Suspending` 物件、同樣不可直接呼叫——這是既有架構的環境限制，

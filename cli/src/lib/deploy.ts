@@ -129,13 +129,6 @@ export const REQUIRED_KV_NAMESPACES = [
   'OAUTH_KV',
 ] as const;
 
-/** 部署後要提示用戶手動 `wrangler secret put ENCRYPTION_KEY` 的 Worker。*/
-export const SECRET_TARGET_WORKERS = [
-  'arcrun-cypher-executor',
-  'arcrun-auth-static-key',
-  'arcrun-auth-service-account',
-] as const;
-
 /** 共享部署依賴（downloadAndDeploy 2.5：tarball root 裝一次，各 worker 往上 resolve）。
  *  含全部 worker 的 runtime deps：tier1 component 只要 hono；tier2 cypher/registry/mcp/kbdb
  *  另需 zod / @hono/zod-openapi / @modelcontextprotocol/sdk / js-yaml / yaml；
@@ -324,8 +317,8 @@ export async function downloadAndDeploy(
       failures.push(`D1 migration: 部署物缺 kbdb/migrations/0001_base.sql（${migPath}）`);
     }
 
-    // 3.6 credential-primitives-wasm T2（credential-store-migration.md §2.2）：
-    //     credentials 目錄表（api_key/name/service/sensitivity/secret_ref/created_at/last_used_at）。
+    // 3.6 credentials 目錄表（api_key/name/service/sensitivity/secret_ref/created_at/last_used_at）。
+    //     現行 credential 規範見 .claude/rules/01-tech-stack.md「Credential 儲存規範」。
     //     同一顆 D1（與 KBDB base 共用），冪等 IF NOT EXISTS，套用機制與 0001_base.sql 完全相同
     //     （同一個 applyD1Migration helper，同一支 CF D1 query API）。D19：這張表不含密文，
     //     密文本體住在 Workers per-script Secrets（見 cypher-executor/src/routes/credentials.ts）。

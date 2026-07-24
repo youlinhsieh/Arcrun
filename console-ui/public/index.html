@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Arcrun RAG</title>
+<!--
+  根目錄直接導向搜尋 Portal。
+
+  為什麼不做「選擇介面」的導覽頁（2026-07-21 leo 實際撞到）：
+  這個網域（rag-demo.arcrun.dev）是給**客戶測試**用的入口，
+  客戶測試指南寫的就是「一個網址、一組帳密」——多一層選擇＝多一個困惑點，
+  而且會讓客戶看到 Admin Console 這個維運介面（不該對客戶露出）。
+
+  維運者要進 console 直接打 /console/ 即可。
+-->
+<meta http-equiv="refresh" content="0; url=/portal/">
+<link rel="canonical" href="/portal/">
+<script>location.replace('/portal/');</script>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;
+       background:#faf8f5;color:#6b635a;
+       font:15px/1.7 system-ui,-apple-system,"Noto Sans TC",sans-serif}
+  @media(prefers-color-scheme:dark){body{background:#1a1816;color:#9a9186}}
+</style>
+</head>
+<body>
+  <p>正在前往搜尋頁… <a href="/portal/">沒有自動跳轉請點這裡</a></p>
+</body>
+</html>

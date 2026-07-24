@@ -3,7 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2025-02-19"
 workers_dev = true
 # global_fetch_strictly_public：讓 fetch() 走公網「前門」，解 self-hosted 的 same-zone 1042
-#   （credential-primitives-wasm Phase 7，2026-06-06）。
+#   （2026-06-06 拍板；規則見 .claude/rules/03-component-architecture.md）。
+#   ⚠️ 尚未在自架帳號上端到端實測（原 Phase 7.6 遺留驗收缺口）。
 #   病因（官方 docs）：self-hosted 的 cypher 與 auth worker 同在 {sub}.workers.dev zone，
 #   cypher fetch auth 屬 same-zone fetch，CF 預設擋（1042）。官方 cypher 在 cypher.arcrun.dev、
 #   打 auth 的 *.workers.dev 屬跨 zone 故不踩。此 flag 讓 same-zone fetch 改走公網前門 → 同 zone 也通。
@@ -114,7 +115,6 @@ service = "arcrun-validate-json"
 [vars]
 ENVIRONMENT = "production"
 # MULTI_TENANT = "true"
-# ENCRYPTION_KEY 透過 wrangler secret set 設定
 
 # credential-store-migration T3（§2.3 寫入路徑需要的 token+account id）：
 #   CF_SECRETS_API_TOKEN 是機密，透過 `wrangler secret put CF_SECRETS_API_TOKEN` 設定（不進 toml）。

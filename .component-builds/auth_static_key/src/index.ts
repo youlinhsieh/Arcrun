@@ -8,7 +8,6 @@
  *
  * 安全邊界:
  *   - api_key 經 stdin 傳進 WASM,同時綁到 host function 的 kv_get 做越權檢查
- *   - ENCRYPTION_KEY 只存在於 host function 的 closure 中,不會進入 WASM 記憶體
  */
 
 import componentWasm from '../component.wasm' assert { type: 'webassembly' };

@@ -308,7 +308,7 @@ export function extractCompletedDays(text: string): string[] {
 }
 
 /** 截斷/切冒號後可能留下未閉合的全形括號 → 從最後一個未配對「（」剪掉。
- *  整串都在括號裡（如「（T10 廢 ENCRYPTION_KEY：…」註記行）會剪成空字串——
+ *  整串都在括號裡（如「（備註：…」這種註記行）會剪成空字串——
  *  caller 視空標題為「不是任務」跳過，恰好把括號註記行濾掉。 */
 function trimUnbalancedParen(s: string): string {
   let depth = 0;

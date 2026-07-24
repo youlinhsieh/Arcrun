@@ -1,27 +1,21 @@
 /**
  * Credentials API — 多租戶 credential 管理
  *
- * credential-store-migration T5（D19「擁有目錄，不擁有內容物」，
- * system-dev/docs/3-specs/arcrun/credential-primitives-wasm/credential-store-migration.md §2.3-2.4/§3）：
+ * 現行做法（D19「擁有目錄，不擁有內容物」；規範見 .claude/rules/01-tech-stack.md
+ * 「Credential 儲存規範」。arcrun 不自管任何加密金鑰）：
  *
- *   新寫入（POST 建立 / PUT 覆寫）一律走新家：
+ *   寫入（POST 建立 / PUT 覆寫）：
  *     1. 密文值 PUT 進 CF Workers per-script Secrets（掛在本 worker 上，管理 API 唯寫，
  *        arcrun 自己也讀不回值——D19「不持有內容物」）。
  *     2. D1 `credentials` 表只寫「目錄」（api_key/name/service/sensitivity/secret_ref/
  *        created_at），**不含密文**。
  *   不再寫 KV / 不再寫明文密文到 D1。
  *
- * §2.4 選項甲（傾向）：client 不再 AES-GCM 加密，明文值經 TLS 送到 cypher，cypher 短暫在記憶體
- * 經手明文（不落地、不持久、不持金鑰）後直接 PUT 進 Workers Secrets。這與舊版
- * `.claude/rules/01-tech-stack.md` 記載的「傳輸格式 {name, encrypted, iv}」不同——是本 SDD
- * （2026-07-03 T1.5 spike 定案）對舊格式的刻意取代，SDD §6 Q-b 仍列為需 leo 明確接受的
- * 誠實 trade-off（本次實作先落地，若 leo 不接受選項甲需回頭改）。
+ * 傳輸格式：client **不做** AES-GCM 加密，明文值經 TLS 送到 cypher，cypher 短暫在記憶體
+ * 經手明文（不落地、不持久、不持金鑰）後直接 PUT 進 Workers Secrets。（此為 2026-07-03
+ * 定案並已落地的做法，取代更早的 `{name, encrypted, iv}` 格式；rule 01 已同步。）
  *
- * credential-store-migration T8（§4.2 回填）+ T9（§3 治理端點）：
- *   - `POST /credentials/migrate-to-workers-secrets`：把呼叫者（X-Arcrun-API-Key）名下的舊
- *     `{api_key}:cred:{name}` KV row 逐一解密（重用 wasi-shim 唯一合法 crypto_decrypt 呼叫點，
- *     不在本檔重新實作解密）→ PUT 進 Workers Secrets → D1 upsert 目錄。冪等：D1 已有可解析
- *     secret_ref 的 row 就跳過；逐筆誠實回報 ok/skipped/fail（mindset §7 不假綠）。
+ * 治理端點：
  *   - `GET /credentials`：改讀 D1（與 `/credentials/catalog` 共用同一份 query，同時保留
  *     `/catalog` 別名，Console 既有呼叫不受影響）。
  *   - `DELETE /credentials/:name`：先查 D1 拿 secret_ref → 有則刪 Workers Secret + D1 row；
@@ -31,7 +25,6 @@
 import { Hono } from 'hono';
 import type { Bindings } from '../types';
 import { sha256Prefix } from '../lib/hash';
-import { createArcrunHostFunctions } from '../lib/wasi-shim';
 
 export const credentialsRouter = new Hono<{ Bindings: Bindings }>();
 
@@ -40,7 +33,7 @@ export const credentialsRouter = new Hono<{ Bindings: Bindings }>();
 const CYPHER_SCRIPT_NAME = 'arcrun-cypher-executor';
 
 /**
- * secret_ref 命名規則（credential-store-migration §2.3「以 CRED_ 前綴隔離命名空間」）：
+ * secret_ref 命名規則（以 CRED_ 前綴隔離命名空間）：
  *   CRED_<NAME 大寫>_<sha256(api_key) 前 8 碼大寫>
  * 加 api_key 的 hash 是為了避免跨租戶同名 credential（如兩個用戶都存 telegram_bot_token）
  * 撞名覆蓋彼此的 Workers Secret（secret 是掛在同一個 worker 上、全域命名空間，沒有租戶
@@ -50,6 +43,25 @@ const CYPHER_SCRIPT_NAME = 'arcrun-cypher-executor';
 async function deriveSecretRef(apiKey: string, name: string): Promise<string> {
   const hash8 = await sha256Prefix(apiKey);
   return `CRED_${name.toUpperCase()}_${hash8.toUpperCase()}`;
+}
+
+/**
+ * 存一筆 credential 進「新家」（CF Workers Secrets 明文 + D1 目錄）。
+ *
+ * 給 OAuth callback 這類非 /credentials 端點的內部呼叫者用（存 provider token 供
+ * auth primitive 零件取用）。與 `POST /credentials` 共用同一條寫入路徑，
+ * 確保只有一套儲存。
+ */
+export async function storeCredential(
+  env: Bindings,
+  apiKey: string,
+  name: string,
+  value: string,
+  service: string | null,
+): Promise<void> {
+  const secretRef = await deriveSecretRef(apiKey, name);
+  await putWorkerSecret(env, secretRef, value);
+  await upsertCredentialRow(env.CREDENTIALS_DB, apiKey, name, service, 'standard', secretRef);
 }
 
 function validateName(name: unknown): name is string {
@@ -307,69 +319,4 @@ credentialsRouter.get('/credentials', async (c) => {
   } catch (e) {
     return c.json({ success: false, error: e instanceof Error ? e.message : String(e) }, 502);
   }
-});
-
-interface MigrateResult {
-  name: string;
-  ok: boolean;
-  skipped?: boolean;
-  error?: string;
-}
-
-// POST /credentials/migrate-to-workers-secrets — 回填（T8，§4.2）：一次性、冪等、可審。
-// 把呼叫者名下舊 `{api_key}:cred:{name}` KV row（{encrypted, iv} AES-GCM 密文）逐一解密
-// →（重用 wasi-shim 唯一合法 crypto_decrypt 呼叫點，本檔不重新實作解密）→ PUT 進 Workers
-// Secrets → D1 upsert 目錄。冪等：D1 已有該 (api_key,name) row 且 secret_ref 非空 → 跳過。
-// 不刪 KV 舊密文（§4.3 回滾錨點——雙讀 fallback、廢除 ENCRYPTION_KEY 前的安全網）。
-credentialsRouter.post('/credentials/migrate-to-workers-secrets', async (c) => {
-  const apiKey = c.req.header('X-Arcrun-API-Key');
-  if (!apiKey) {
-    return c.json({ error: '缺少 X-Arcrun-API-Key header' }, 401);
-  }
-
-  const cryptoDecrypt = createArcrunHostFunctions(c.env, apiKey).crypto_decrypt;
-  if (!cryptoDecrypt) {
-    return c.json({ success: false, error: 'crypto_decrypt host function 未就緒' }, 500);
-  }
-
-  const prefix = `${apiKey}:cred:`;
-  const list = await c.env.CREDENTIALS_KV.list({ prefix });
-  const results: MigrateResult[] = [];
-
-  for (const key of list.keys) {
-    const name = key.name.slice(prefix.length);
-    try {
-      const existingRef = await findSecretRef(c.env.CREDENTIALS_DB, apiKey, name);
-      if (existingRef) {
-        results.push({ name, ok: true, skipped: true });
-        continue;
-      }
-
-      const raw = await c.env.CREDENTIALS_KV.get(key.name);
-      if (!raw) {
-        results.push({ name, ok: false, error: 'KV row 讀不到值（可能已被刪除）' });
-        continue;
-      }
-      const { encrypted, iv } = JSON.parse(raw) as { encrypted: string; iv: string };
-      const plaintext = await cryptoDecrypt(encrypted, iv);
-
-      const secretRef = await deriveSecretRef(apiKey, name);
-      await putWorkerSecret(c.env, secretRef, plaintext);
-      await upsertCredentialRow(c.env.CREDENTIALS_DB, apiKey, name, null, 'standard', secretRef);
-      results.push({ name, ok: true });
-    } catch (e) {
-      // 誠實回報逐筆 fail，不假綠（mindset §7）
-      results.push({ name, ok: false, error: e instanceof Error ? e.message : String(e) });
-    }
-  }
-
-  const failed = results.filter(r => !r.ok);
-  return c.json({
-    success: failed.length === 0,
-    total: results.length,
-    migrated: results.filter(r => r.ok && !r.skipped).length,
-    skipped: results.filter(r => r.skipped).length,
-    failed: failed.length,
-    results,
-  });
 });

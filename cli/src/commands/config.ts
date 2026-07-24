@@ -18,7 +18,7 @@ const SOURCE_LABEL: Record<ConfigSource, string> = {
 };
 
 /** 敏感欄位只印前綴，避免把 token 完整印到終端 / log。*/
-const SENSITIVE = new Set(['api_key', 'encryption_key', 'cf_api_token']);
+const SENSITIVE = new Set(['api_key', 'cf_api_token']);
 
 function mask(field: string, value: string): string {
   if (SENSITIVE.has(field) && value.length > 8) return `${value.slice(0, 8)}…`;

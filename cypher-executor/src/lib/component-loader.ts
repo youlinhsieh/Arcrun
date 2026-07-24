@@ -319,7 +319,7 @@ function makeRecipeRunner(recipe: import('../routes/recipes').RecipeDefinition):
 
 // ── Auth Recipe Runner ────────────────────────────────────────────────────────
 //
-// credential-injector 已先將認證資訊注入為 _auth_headers / _auth_query / _auth_body。
+// auth-dispatcher 已先將認證資訊注入為 _auth_headers / _auth_query / _auth_body。
 // 這裡只需要讀取這些欄位，合併進 fetch，再清除 _auth_* 不傳給下游。
 
 function makeAuthRecipeRunner(recipe: AuthRecipeDefinition): ComponentRunner {

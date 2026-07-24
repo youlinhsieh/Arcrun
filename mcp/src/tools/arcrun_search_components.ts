@@ -44,7 +44,21 @@ export function registerSearchComponents(server: McpServer, env: Env, orgNamespa
           return {
             content: [{
               type: "text",
-              text: `找不到符合「${query}」的零件。可以用 arcrun_publish_component 提交新零件。`,
+              text: [
+                `registry 裡找不到「${query}」——但**先別急著造零件**（零件走 PR、專業等級）。`,
+                ``,
+                `⚠️ registry 目前可能是空的（已知問題：唯一寫入觸發點隨 .github/workflows 移除而蒸發），`,
+                `   「搜不到」不代表「沒有這個能力」。請改用下列順序找：`,
+                ``,
+                `1. **語意搜尋知識庫**（最強，能找到你沒猜中的用詞）：`,
+                `   kbdb_search(q="我想達成什麼（用一句話描述）", mode="semantic")`,
+                `2. **看現成的服務整合**：\`acr auth-recipe list\`（26 個：GitHub/Notion/Gemini…）`,
+                `   要用哪個 → \`acr auth-recipe scaffold <服務>\` 直接吐 credentials 範本＋workflow 範例`,
+                `3. **看零件全集**：\`acr parts\`（21 顆通用零件，含 http_request 可打任意 API）`,
+                `4. **看有沒有現成 workflow 可直接接**：\`acr list\``,
+                ``,
+                `💡 多數需求的正解是「用 recipe 設定既有零件」或「接既有 workflow」，不是新造零件。`,
+              ].join("\n"),
             }],
           };
         }

@@ -401,7 +401,7 @@ recipesRouter.delete('/recipes/:id', async (c) => {
  *   2. rec_xxxxxxxx → idx:{hash} 反查 canonical_id → 再走 canonical 解析。
  *   3. canonical_id → 先查 idx:installed:{canonical_id}（本部署安裝的唯一版本）→ recipe:{uuid}；
  *      查不到 fallback 舊 key recipe:{canonical_id}（種子 / migration 前資料）。
- * 執行鏈路（component-loader/auth-dispatcher/credential-injector）都經此 → 不破執行。
+ * 執行鏈路（component-loader/auth-dispatcher）都經此 → 不破執行。
  */
 export async function resolveRecipe(
   id: string,

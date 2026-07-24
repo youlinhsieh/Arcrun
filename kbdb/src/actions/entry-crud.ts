@@ -137,6 +137,9 @@ function libraryPredicate(libraries: string[]): string {
 // D1 LIKE keyword search (base; semantic search is the optional embed module).
 // entry_type: optional base filter (generic — caller passes any type, base stays type-agnostic).
 // library: optional 多值庫 filter（portal-auth P1）；未帶＝行為與舊版一字不變（向後相容）。
+// source: metadata_json.$.source filter（issue #66——#5.1 只接了 listEntries 那半，keyword search
+//   路徑 route 解析完即丟；謂詞與 listEntries 同款 json_extract，不動表）。加在參數尾端，
+//   既有 positional caller 一個都不用改（向後相容）。
 export async function searchEntries(
   db: D1Database,
   q: string,
@@ -144,11 +147,13 @@ export async function searchEntries(
   entry_type?: string,
   limit = 50,
   library?: string[],
+  source?: string,
 ): Promise<Entry[]> {
   const conds = ['content LIKE ?'];
   const params: unknown[] = [`%${q}%`];
   if (owner_id) { conds.push('owner_id = ?'); params.push(owner_id); }
   if (entry_type) { conds.push('entry_type = ?'); params.push(entry_type); }
+  if (source) { conds.push("json_extract(metadata_json, '$.source') = ?"); params.push(source); }
   if (library && library.length > 0) { conds.push(libraryPredicate(library)); params.push(...library); }
   const res = await db
     .prepare(`SELECT * FROM entries WHERE ${conds.join(' AND ')} ORDER BY updated_at DESC LIMIT ?`)

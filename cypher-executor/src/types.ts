@@ -46,7 +46,6 @@ export type Bindings = {
   AI: Ai;
   // 環境變數
   ENVIRONMENT: string;
-  ENCRYPTION_KEY: string;   // hex-encoded 256-bit AES key（wrangler secret）
   MULTI_TENANT?: string;    // "false" = Self-hosted 單租戶模式，預設 "true"
   // OAuth Secrets（wrangler secret）
   GOOGLE_CLIENT_ID?: string;

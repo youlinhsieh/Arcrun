@@ -11,7 +11,6 @@ import { saveConfig, type ArcrunConfig } from '../lib/config.js';
 import { CfAccountClient } from '../lib/cf-api.js';
 import {
   REQUIRED_KV_NAMESPACES,
-  SECRET_TARGET_WORKERS,
   downloadAndDeploy,
   type DeployContext,
 } from '../lib/deploy.js';
@@ -19,7 +18,7 @@ import { cmdInstallHarness } from './install-harness.js';
 import { cmdMcpSetup } from './mcp-setup.js';
 import { detectEnvironment, printPreflight, verifyInstall } from '../lib/preflight.js';
 
-const ARCRUN_REGISTER_URL = 'https://cypher.arcrun.dev/register';
+const ARCRUN_LOGIN_URL = 'https://arcrun.dev/login';
 
 async function prompt(rl: ReturnType<typeof createInterface>, question: string): Promise<string> {
   const answer = await rl.question(chalk.cyan(`? ${question}: `));
@@ -103,40 +102,23 @@ async function initLocal(): Promise<void> {
 }
 
 async function initStandard(rl: ReturnType<typeof createInterface>): Promise<void> {
-  console.log(chalk.gray('  Standard 模式：只需要 email，不需要 Cloudflare 帳號\n'));
+  console.log(chalk.gray('  Standard 模式：用 arcrun.dev 帳號登入取得 API Key\n'));
 
-  const email = await prompt(rl, 'Email（用來取得 API Key）');
+  // API Key 發放走網站 OAuth 登入（/auth/google/start、/auth/github/start）。
+  // CLI 是薄殼，不自己發 key（rule 07），只引導用戶去拿再貼回來。
+  console.log('  1. 開啟 ' + chalk.cyan(ARCRUN_LOGIN_URL) + ' 用 Google / GitHub 登入');
+  console.log('  2. 在 Dashboard 複製你的 API Key（ak_ 開頭）\n');
 
-  process.stdout.write(chalk.gray('\n  → 向 arcrun.dev 取得 API Key...'));
+  const apiKey = (await prompt(rl, 'API Key（ak_...）')).trim();
 
-  let apiKey = '';
-  let encryptionKey = '';
-  try {
-    const res = await fetch(ARCRUN_REGISTER_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error(`取得失敗（${res.status}）：${err}`);
-    }
-
-    const data = await res.json() as { api_key: string; encryption_key: string };
-    apiKey = data.api_key;
-    encryptionKey = data.encryption_key;
-    console.log(chalk.green(' ✓'));
-  } catch (e) {
-    console.log(chalk.yellow(` ✗ ${e instanceof Error ? e.message : e}`));
-    console.log(chalk.yellow('  請確認網路連線後重新執行 acr init\n'));
+  if (!apiKey.startsWith('ak_')) {
+    console.log(chalk.yellow('\n  ✗ API Key 應以 ak_ 開頭，請重新執行 acr init\n'));
     process.exit(1);
   }
 
   const config: ArcrunConfig = {
     mode: 'standard',
     api_key: apiKey,
-    encryption_key: encryptionKey,
   };
 
   saveConfig(config);
@@ -322,28 +304,20 @@ async function initSelfHosted(
   console.log(chalk.green('  ✓ 設定寫入 ~/.arcrun/config.yaml'));
   console.log(chalk.green('  ✓ 建立 credentials.yaml'));
 
-  // 下一步：身份設定（self-hosted 單租戶——namespace 明碼用戶自填、encryption_key 用戶自保管）。
+  // 下一步：身份設定（self-hosted 單租戶——namespace 明碼用戶自填）。
   // 工具不生成、不 hash、不外傳任何 key（守 rule 05 精神：secret 不進自動化，由用戶持有）。
   console.log(chalk.bold('\n  下一步 ①：在這個專案建 .env（你自己填，工具不碰）：'));
   console.log(chalk.cyan('    NAMESPACE=leo                 # 你的資料分區標籤（明碼即可，不是密碼）'));
-  console.log(chalk.cyan('    ENCRYPTION_KEY=<64+ hex>      # credential 加密金鑰，你自己保管'));
-  console.log(chalk.gray('    生成 key：node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"'));
   console.log(chalk.gray('    （NAMESPACE 是分區標籤非密碼；要防外部呼叫請對 webhook 加保護。'));
-  console.log(chalk.gray('     ENCRYPTION_KEY 忘了 = 解不開已上傳的 credential。.env 已被 gitignore。）'));
-
-  console.log(chalk.bold('\n  下一步 ②：把同一把 ENCRYPTION_KEY 設進你的 worker（runtime 解密要用）：'));
-  for (const w of SECRET_TARGET_WORKERS) {
-    console.log(chalk.cyan(`    wrangler secret put ENCRYPTION_KEY --name ${w}`));
-  }
-  console.log(chalk.gray(`  ${SECRET_TARGET_WORKERS.length} 個 Worker 共用同一把（與 .env 的 ENCRYPTION_KEY 一致）。`));
-  console.log(chalk.gray('  不想自己跑？跑 acr init 時授權（明示同意）我可代設——但預設由你自己 put（你持有 key）。\n'));
+  console.log(chalk.gray('     .env 已被 gitignore。）'));
+  console.log(chalk.gray('    credential 不需要自管加密金鑰：明文由 CF Workers Secrets 託管。\n'));
 
   // credential-store-migration T3（§2.3）：cypher worker 要有一把「能打 CF Workers Scripts
   // secrets 管理 API 的 token」才能讓 POST/PUT /credentials 把密文寫進 Workers Secrets。
-  // 比照 ENCRYPTION_KEY 的既有模式（印手動指令，不是工具自動 put）——CF_ACCOUNT_ID 非機密，
-  // 已由 downloadAndDeploy/injectWranglerConfig 自動注入（同 WORKER_SUBDOMAIN 模式），
+  // 印手動指令而非工具自動 put——CF_ACCOUNT_ID 非機密，已由 downloadAndDeploy/
+  // injectWranglerConfig 自動注入（同 WORKER_SUBDOMAIN 模式），
   // 只有 CF_SECRETS_API_TOKEN（機密）需要用戶手動 put。
-  console.log(chalk.bold('  下一步 ③：把能打 Workers Scripts secrets API 的 CF token 設進 cypher worker：'));
+  console.log(chalk.bold('  下一步 ②：把能打 Workers Scripts secrets API 的 CF token 設進 cypher worker：'));
   console.log(chalk.cyan(`    wrangler secret put CF_SECRETS_API_TOKEN --name arcrun-cypher-executor`));
   console.log(chalk.gray('  貼你剛才用來部署的同一個 CF API Token（需含 Workers Scripts:Edit 權限）。'));
   console.log(chalk.gray('  用途：POST/PUT /credentials 把密文寫進 Workers per-script Secrets（credential-store-migration T5）。'));

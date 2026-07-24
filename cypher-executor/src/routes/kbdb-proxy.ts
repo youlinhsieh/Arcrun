@@ -218,6 +218,44 @@ kbdbProxyRouter.get('/kbdb/graph/neighbors/:name', async (c) => {
   }
 });
 
+// ── map（藏書地圖，library-map SDD M5/R4：console 首頁全館地圖）──────────────────
+//
+// 純轉發（rule 07）：聚合真身在 KBDB 基本盤（kbdb/src/routes/map.ts，M2 已 merge）。
+// owner_id **不強制注入、只選擇性透傳**——與 MCP kbdb_get_map（M4）同義，理由兩層：
+//   1. map block 是庫級聚合摘要（narrative＋top entities＋規模），非租戶私資料；
+//   2. 現行 backfill recompute 未帶 owner（map block owner_id=NULL）——若比照 search
+//      強制注入租戶，`e.owner_id = ?` 會把 NULL 列全濾掉 → 首頁永遠假空狀態（不誠實）。
+// 仍要求 X-Arcrun-API-Key（與本檔其他端點同閘；console 登入後才有 tenant 字串）。
+
+// GET /kbdb/map — 全館地圖（每庫一行：library＋narrative＋top 3 entities＋triplet_count＋updated_at）。
+kbdbProxyRouter.get('/kbdb/map', async (c) => {
+  if (!tenant(c)) return c.json(NEED_KEY, 401);
+  const { base, headers } = kbdbBase(c.env);
+  const owner = c.req.query('owner_id');
+  const qs = owner ? `?owner_id=${encodeURIComponent(owner)}` : '';
+  try {
+    const res = await fetch(`${base}/map${qs}`, { headers });
+    return new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json' } });
+  } catch (e) {
+    // KBDB 不可達 → 誠實回報（前端顯示「地圖服務不可達」，不擋首頁其他功能）
+    return c.json({ success: false, error: `KBDB 不可達（${base}）：${e instanceof Error ? e.message : String(e)}` }, 502);
+  }
+});
+
+// GET /kbdb/map/:library — 該庫詳圖（完整 top_entities 帶 degree／relation_profile／bridges／commit_hash）。
+kbdbProxyRouter.get('/kbdb/map/:library', async (c) => {
+  if (!tenant(c)) return c.json(NEED_KEY, 401);
+  const { base, headers } = kbdbBase(c.env);
+  const owner = c.req.query('owner_id');
+  const qs = owner ? `?owner_id=${encodeURIComponent(owner)}` : '';
+  try {
+    const res = await fetch(`${base}/map/${encodeURIComponent(c.req.param('library'))}${qs}`, { headers });
+    return new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json' } });
+  } catch (e) {
+    return c.json({ success: false, error: `KBDB 不可達（${base}）：${e instanceof Error ? e.message : String(e)}` }, 502);
+  }
+});
+
 // PATCH /kbdb/entries/:id — 更新單筆 entry。owner_id 不可被改（剝除 caller 自帶的 owner_id）。
 kbdbProxyRouter.patch('/kbdb/entries/:id', async (c) => {
   if (!tenant(c)) return c.json(NEED_KEY, 401);

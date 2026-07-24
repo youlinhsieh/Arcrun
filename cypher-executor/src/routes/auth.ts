@@ -9,6 +9,7 @@
 
 import { Hono } from 'hono';
 import type { Bindings } from '../types';
+import { storeCredential } from './credentials';
 
 export const authRouter = new Hono<{ Bindings: Bindings }>();
 
@@ -48,26 +49,13 @@ function getLandingOrigin(c: { req: { raw: Request } }): string {
   return 'https://arcrun.dev';
 }
 
-/** 產生 API Key（HMAC-SHA256 of email，與 /register 相同邏輯） */
-async function generateApiKey(email: string, encryptionKey: string): Promise<string> {
-  const keyData = new TextEncoder().encode(encryptionKey.slice(0, 32));
-  const msgData = new TextEncoder().encode(email);
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
-  );
-  const sig = await crypto.subtle.sign('HMAC', cryptoKey, msgData);
-  const hex = Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('');
-  return 'ak_' + hex.slice(0, 32);
-}
-
-/** AES-GCM 加密，回傳 {encrypted, iv}（base64），與 SDK 格式相同 */
-async function aesEncrypt(plaintext: string, encryptionKey: string): Promise<{ encrypted: string; iv: string }> {
-  const keyBytes = new TextEncoder().encode(encryptionKey.slice(0, 32));
-  const cryptoKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const enc = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, new TextEncoder().encode(plaintext));
-  const toB64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf instanceof ArrayBuffer ? buf : buf)));
-  return { encrypted: toB64(enc), iv: toB64(iv) };
+/**
+ * 產生 API Key（隨機，與 /me/api-key/rotate 同一套）。
+ *
+ * key 與 email 無關、不可預測；登入走 USERS_KV 讀出的 api_key，不重算。
+ */
+function generateApiKey(): string {
+  return 'ak_' + randomToken(24);
 }
 
 /** 幂等寫入 auth_recipe 到 RECIPES KV（若已存在相同版本則跳過） */
@@ -198,16 +186,14 @@ authRouter.get('/auth/callback', async (c) => {
   }
   await c.env.SESSIONS_KV.delete(`state:${state}`);
 
-  const encryptionKey = c.env.ENCRYPTION_KEY;
-  if (!encryptionKey) {
-    return Response.redirect(`${landingOrigin}/login?error=server_error`, 302);
-  }
-
   try {
     let email: string;
     let displayName: string;
     let avatarUrl: string | undefined;
     let providerId: string;
+    // provider token 要存進 credential 新家，但必須用最終的 api_key 當租戶鍵，
+    // 而 api_key 要等下方 USERS_KV upsert 才決定 → 先暫存，稍後再寫。
+    let pendingCredential: { name: string; value: string; service: string } | null = null;
     const provider = stateRecord.provider;
     const redirectUri = 'https://cypher.arcrun.dev/auth/callback';
 
@@ -240,12 +226,10 @@ authRouter.get('/auth/callback', async (c) => {
       avatarUrl = userInfo.picture;
       providerId = userInfo.sub;
 
-      // 存 Google refresh_token（加密）到 CREDENTIALS_KV，供 auth_oauth2 零件使用
-      // Google 只在首次授權時回傳 refresh_token，後續登入 tokenData.refresh_token 為 undefined
+      // 存 Google refresh_token 供 auth_oauth2 零件使用（實際寫入在 apiKey 決定後，見下方
+      // pendingCredential）。Google 只在首次授權時回傳 refresh_token，後續登入為 undefined
       if (tokenData.refresh_token) {
-        const credKey = `${await generateApiKey(email, encryptionKey)}:cred:google_refresh_token`;
-        const encrypted = await aesEncrypt(tokenData.refresh_token, encryptionKey);
-        await c.env.CREDENTIALS_KV.put(credKey, JSON.stringify(encrypted));
+        pendingCredential = { name: 'google_refresh_token', value: tokenData.refresh_token, service: 'google_user' };
 
         // 種 auth_recipe:google_user（用戶自己的 Google OAuth2）
         void upsertAuthRecipe(c.env.RECIPES, {
@@ -319,12 +303,10 @@ authRouter.get('/auth/callback', async (c) => {
       avatarUrl = userInfo.avatar_url;
       providerId = String(userInfo.id);
 
-      // 存 GitHub access_token（加密）到 CREDENTIALS_KV，供 auth_oauth2 零件使用
-      // GitHub 沒有 refresh_token，access_token 長效（直到 revoke）
+      // 存 GitHub access_token 供 auth_static_key 零件使用（實際寫入在 apiKey 決定後，見
+      // 下方 pendingCredential）。GitHub 沒有 refresh_token，access_token 長效（直到 revoke）
       if (tokenData.access_token) {
-        const credKey = `${await generateApiKey(email, encryptionKey)}:cred:github_access_token`;
-        const encrypted = await aesEncrypt(tokenData.access_token, encryptionKey);
-        await c.env.CREDENTIALS_KV.put(credKey, JSON.stringify(encrypted));
+        pendingCredential = { name: 'github_access_token', value: tokenData.access_token, service: 'github_user' };
 
         // GitHub access_token 長效無 refresh 概念，用 static_key primitive
         void upsertAuthRecipe(c.env.RECIPES, {
@@ -352,8 +334,8 @@ authRouter.get('/auth/callback', async (c) => {
       const updated: UserRecord = { ...existing, display_name: displayName, avatar_url: avatarUrl };
       await c.env.USERS_KV.put(userKey, JSON.stringify(updated));
     } else {
-      // New user — generate api key (same HMAC logic as /register)
-      apiKey = await generateApiKey(email, encryptionKey);
+      // New user — generate a random api key
+      apiKey = generateApiKey();
       const newUser: UserRecord = {
         email, display_name: displayName, avatar_url: avatarUrl,
         api_key: apiKey, provider, provider_id: providerId,
@@ -362,6 +344,16 @@ authRouter.get('/auth/callback', async (c) => {
       await c.env.USERS_KV.put(userKey, JSON.stringify(newUser));
       // Reverse index for API-Key-based auth
       await c.env.USERS_KV.put(`apikey:${apiKey}`, userKey);
+    }
+
+    // provider token → credential 新家（Workers Secrets + D1）。登入本身不該因為存
+    // credential 失敗而失敗（例如 self-hosted 未設 CF_SECRETS_API_TOKEN）→ 吞錯誤只記 log。
+    if (pendingCredential) {
+      try {
+        await storeCredential(c.env, apiKey, pendingCredential.name, pendingCredential.value, pendingCredential.service);
+      } catch (e) {
+        console.error('存 provider token 失敗（不影響登入）:', e instanceof Error ? e.message : String(e));
+      }
     }
 
     // Create session (TTL 7 days)

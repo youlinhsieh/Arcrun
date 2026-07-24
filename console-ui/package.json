@@ -1,0 +1,13 @@
+{
+  "name": "arcrun-console-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Arcrun Console / Portal 靜態前端（Cloudflare Pages）——從 cypher-executor 搬出的 UI 層",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:personal": "node scripts/deploy.mjs personal",
+    "deploy:enterprise": "node scripts/deploy.mjs enterprise",
+    "preview": "npm run build && npx serve public"
+  }
+}

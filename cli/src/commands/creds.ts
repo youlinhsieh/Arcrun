@@ -1,11 +1,9 @@
 /**
  * acr creds push/list/replace/delete
  *
- * credential-store-migration T5（2026-07-03，Arcrun#2）已把 server 端寫入路徑從
- * 「client AES-GCM 加密 + {name,encrypted,iv}」改為「明文值 + TLS 傳輸」（§2.4 選項甲：
- * arcrun 不再自管 ENCRYPTION_KEY，密文改由 CF Workers Secrets 託管）。T9（§3 治理端點）
- * 對應把 CLI 薄殼換成新的 list/replace/delete 三支指令：全部只做「讀 argv/yaml → 呼叫
- * cypher-executor API → 印結果」，不做任何加解密或業務邏輯（rule 07 薄殼原則）。
+ * 寫入路徑＝「明文值 + TLS 傳輸」，值交由 CF Workers Secrets 託管。CLI 是薄殼：
+ * list/replace/delete 三支指令全部只做「讀 argv/yaml → 呼叫 cypher-executor API →
+ * 印結果」，不做任何加解密或業務邏輯（rule 07 薄殼原則）。
  *
  * 移除任何「印出 credential 值」的路徑（D19：擁有目錄，不擁有內容物，連 owner 都讀不回）。
  */

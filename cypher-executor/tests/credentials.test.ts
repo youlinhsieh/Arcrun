@@ -1,12 +1,10 @@
 /**
- * credential-store-migration T8（回填端點）+ T9（治理端點）測試。
+ * credential 治理端點測試。
  *
  * 範圍限制（誠實記錄，非本檔缺陷）：`putWorkerSecret` / `deleteWorkerSecret` 呼叫真實
  * Cloudflare API（`fetch` 到 api.cloudflare.com）。測試環境（wrangler.test.toml）刻意不設
  * CF_SECRETS_API_TOKEN/CF_ACCOUNT_ID，所以本檔只覆蓋「不需要真的打 CF API」的路徑：
  *   - D1-only 的 GET /credentials、/credentials/catalog
- *   - migrate 端點的冪等 skip 分支（D1 已有 row 就不會走到 putWorkerSecret）
- *   - migrate 端點在缺 CF token 時對「真的需要新建」的 row 誠實回報 fail（不假綠）
  *   - DELETE 在 D1 無 row 時 fallback 刪舊 KV（不會走到 deleteWorkerSecret）
  * 真正打 CF Workers Secrets API 成功寫入/刪除的路徑，由部署到 leo21c 帳號後的端到端
  * curl 驗證覆蓋（見 credential-store-migration.md T8/T9 完成記錄）。
@@ -87,75 +85,6 @@ describe('GET /credentials (D1, T9)', () => {
       credentials: Array<{ name: string }>;
     }>;
     expect(listBody.credentials.map(r => r.name)).toEqual(catalogBody.credentials.map(r => r.name));
-  });
-});
-
-describe('POST /credentials/migrate-to-workers-secrets (T8)', () => {
-  beforeEach(async () => {
-    await clearTenantRows();
-    await env.CREDENTIALS_KV.list({ prefix: `${API_KEY}:cred:` }).then(async (list) => {
-      for (const k of list.keys) await env.CREDENTIALS_KV.delete(k.name);
-    });
-  });
-
-  it('缺 X-Arcrun-API-Key → 401', async () => {
-    const res = await SELF.fetch('https://cypher.test/credentials/migrate-to-workers-secrets', { method: 'POST' });
-    expect(res.status).toBe(401);
-  });
-
-  it('D1 已有 row（曾回填過）→ 跳過，不誤判為失敗', async () => {
-    await insertCredentialRow('already_migrated', 'CRED_ALREADY_MIGRATED_ABCDEF01');
-    // 對應的舊 KV row 仍在（§4.3 回滾錨點：回填後不刪 KV），驗證「有 D1 row 就跳過」而非重打 CF API
-    await env.CREDENTIALS_KV.put(
-      `${API_KEY}:cred:already_migrated`,
-      JSON.stringify({ encrypted: 'irrelevant', iv: 'irrelevant' }),
-    );
-
-    const res = await SELF.fetch('https://cypher.test/credentials/migrate-to-workers-secrets', {
-      method: 'POST',
-      headers: { 'X-Arcrun-API-Key': API_KEY },
-    });
-    const body = await res.json() as {
-      success: boolean; total: number; migrated: number; skipped: number; failed: number;
-      results: Array<{ name: string; ok: boolean; skipped?: boolean }>;
-    };
-    expect(body.success).toBe(true);
-    expect(body.total).toBe(1);
-    expect(body.skipped).toBe(1);
-    expect(body.migrated).toBe(0);
-    expect(body.failed).toBe(0);
-    expect(body.results[0]).toMatchObject({ name: 'already_migrated', ok: true, skipped: true });
-  });
-
-  it('無任何舊 KV row → 空結果，success:true（沒東西可回填不是失敗）', async () => {
-    const res = await SELF.fetch('https://cypher.test/credentials/migrate-to-workers-secrets', {
-      method: 'POST',
-      headers: { 'X-Arcrun-API-Key': API_KEY },
-    });
-    const body = await res.json() as { success: boolean; total: number };
-    expect(body.success).toBe(true);
-    expect(body.total).toBe(0);
-  });
-
-  it('真正需要回填的 row（D1 無資料）在測試環境缺 CF token 時誠實回報 fail，不假綠', async () => {
-    await env.CREDENTIALS_KV.put(
-      `${API_KEY}:cred:needs_migration`,
-      JSON.stringify({ encrypted: 'ZmFrZQ==', iv: 'ZmFrZQ==' }),
-    );
-    const res = await SELF.fetch('https://cypher.test/credentials/migrate-to-workers-secrets', {
-      method: 'POST',
-      headers: { 'X-Arcrun-API-Key': API_KEY },
-    });
-    const body = await res.json() as {
-      success: boolean; failed: number; results: Array<{ name: string; ok: boolean; error?: string }>;
-    };
-    // 解密本身可能因假造的 base64 密文而失敗，或走到 putWorkerSecret 因缺 CF_SECRETS_API_TOKEN 失敗——
-    // 兩者都應該落在「誠實回報 fail」而非靜默假裝成功
-    expect(body.success).toBe(false);
-    expect(body.failed).toBe(1);
-    const row = body.results.find(r => r.name === 'needs_migration');
-    expect(row?.ok).toBe(false);
-    expect(row?.error).toBeTruthy();
   });
 });
 

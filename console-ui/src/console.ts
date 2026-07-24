@@ -17,7 +17,12 @@
  *   - 總庫搜尋：GET /kbdb/search（mode=semantic 未開 Vectorize 會誠實降級 + capability_hint；
  *     chips 用 entry_type——KBDB 真能篩的欄位，不編造「電腦筆記/手機筆記」等不存在的分類）；
  *     頭部統計來自 GET /console/kb-scale-data（精耕層 wiki 卡/三元組/已嵌入——leo 2026-07-07
- *     裁：45.8 萬 14-E 搬遷遺產 deprecated 不再當招牌數字；搜尋本身仍搜全庫）
+ *     裁：45.8 萬 14-E 搬遷遺產 deprecated 不再當招牌數字；搜尋本身仍搜全庫）；
+ *     搜尋框上方＝藏書地圖（library-map SDD M5/R4，Arcrun#39）：GET /kbdb/map 全館庫卡片
+ *     （narrative＋top entities＋triplet 數＋更新時間感），逐庫 GET /kbdb/map/:library 補
+ *     degree／跨庫 bridges／commit_hash（詳圖拉不到就維持名字版，不擋渲染）；點庫卡片＝
+ *     設 library filter（/kbdb/search 既有 library 參數）進該庫搜尋；/map 空陣列或錯誤＝
+ *     誠實空狀態（指引 POST /map/recompute backfill），不擋搜尋等其他功能
  *   - 卡片詳頁：GET /kbdb/entries/:id；關聯視圖走 GET /kbdb/graph/neighbors/:name
  *     （cypher 代轉 kbdb-graph-plugin，kbdb-proxy.ts；查無 triplet → 「尚無關聯資料」）
  *   - 工作流：GET /webhooks/named（list）+ POST /webhooks/named/:name/trigger（手動觸發）
@@ -394,14 +399,22 @@ function renderConsoleHtml(registryBase: string, brand: string, profile: string)
     </div>
   </div>
 
-  <!-- 總庫搜尋 -->
+  <!-- 總庫搜尋（library-map SDD M5/R4：搜尋框上方＝藏書地圖——先看全館有哪些庫，點庫卡片帶 library filter 進庫搜尋） -->
   <div class="view page wide" id="v-search">
     <div class="pagehead"><span class="t">總庫搜尋</span><span class="m mono" id="se-scale"></span></div>
     <div style="padding-top:20px">
+      <div id="lm-section" style="margin-bottom:24px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+          <span class="subhead">藏書地圖</span><span id="lm-meta" style="font-size:13px;color:rgba(var(--ink-rgb),.4)"></span>
+        </div>
+        <div class="kgrid" id="lm-cards"><div class="muted" style="font-size:14px">地圖載入中…</div></div>
+        <div id="lm-bridges"></div>
+      </div>
       <div class="searchrow">
         <input id="se-q" placeholder="搜尋知識…" autocomplete="off">
         <button class="sembtn" id="se-sem">語意</button>
       </div>
+      <div id="se-libbar"></div>
       <div class="hscroll" id="se-chips" style="margin-top:12px"></div>
       <div id="se-banner"></div>
       <div id="se-count" style="margin:20px 0 12px;font-size:14px;color:rgba(var(--ink-rgb),.5)"></div>
@@ -552,6 +565,7 @@ function renderConsoleHtml(registryBase: string, brand: string, profile: string)
     token: localStorage.getItem('arcrun_console_session') || '',
     tenant: '',
     chip: '',              // entry_type filter（'' = 全部）
+    library: '',           // library filter（'' = 全館；藏書地圖點庫卡片設定，M5/R4）
     semantic: false,
     cardId: '',
     graphCenter: '',
@@ -860,6 +874,115 @@ function renderConsoleHtml(registryBase: string, brand: string, profile: string)
     searchInited = true;
     renderChips();
     loadScale();
+    loadLibraryMap();
+  }
+
+  // ── 藏書地圖（library-map SDD M5/R4）──
+  // 資料源：GET /kbdb/map（cypher 代轉 KBDB 基本盤，kbdb-proxy.ts——同 /kbdb/search 慣例）。
+  // 兩段式渲染：先用全館列表（top_entities＝名字 top3）立即出卡片，再逐庫拉 /kbdb/map/:library
+  // 補 degree／bridges／commit_hash（庫數少；詳圖拉不到就維持名字版——加分項不擋渲染）。
+  // 空陣列/錯誤＝誠實空狀態，只佔地圖區塊，不擋下方搜尋。
+  var LM = { libs: null, details: {} }; // 地圖快取：點卡片重繪「搜尋中」標記時不用重打 API
+  function lmHonest(head, body) {
+    $('lm-cards').innerHTML = '<div class="honest" style="grid-column:1/-1"><div class="h">' + esc(head) + '</div><div class="b">' + body + '</div></div>';
+    $('lm-bridges').innerHTML = '';
+    $('lm-meta').textContent = '';
+  }
+  function lmEntityLine(ents) {
+    // ents：詳圖版 [{name, degree}] 或全館列表版 ['name']——兩形都渲染，degree 有才顯示
+    return (ents || []).slice(0, 5).map(function (t) {
+      var name = typeof t === 'string' ? t : (t && t.name) || '';
+      var deg = t && typeof t === 'object' && typeof t.degree === 'number' ? t.degree : null;
+      return '<span class="tag green">' + esc(name) + (deg != null ? '<span style="opacity:.65">・' + deg + '</span>' : '') + '</span>';
+    }).join(' ');
+  }
+  function renderLmCards(libs, details) {
+    $('lm-meta').textContent = libs.length + ' 個庫・點卡片進該庫搜尋';
+    $('lm-cards').innerHTML = libs.map(function (l) {
+      var d = details[l.library];
+      var ents = d && d.top_entities && d.top_entities.length ? d.top_entities : l.top_entities;
+      // 更新時間感：commit_hash（詳圖有才顯示，短碼）＋ updated_at（epoch 秒，台北時間）
+      var stamp = (d && d.commit_hash ? '<span class="mono">' + esc(String(d.commit_hash).slice(0, 7)) + '</span>・' : '') +
+        '更新 ' + esc(fmtDateTime(l.updated_at) || '—');
+      return '<div class="kcard" data-lib="' + esc(l.library) + '">' +
+        '<div class="kt">' + esc(l.library) + (S.library === l.library ? '　<span class="tag" style="font-size:11.5px;vertical-align:middle">搜尋中</span>' : '') + '</div>' +
+        '<div class="ks">' + (l.narrative ? esc(l.narrative) : '<span class="dim">（此庫尚無 narrative——recompute 時可帶入）</span>') + '</div>' +
+        (ents && ents.length ? '<div style="display:flex;gap:6px;flex-wrap:wrap">' + lmEntityLine(ents) + '</div>' : '') +
+        '<div class="km"><span class="mono" style="color:var(--amber)">' + (Number(l.triplet_count) || 0) + ' 三元組</span>' +
+        '<span class="dim" style="margin-left:auto;font-size:12.5px">' + stamp + '</span></div></div>';
+    }).join('');
+  }
+  function renderLmBridges(details) {
+    // 跨庫橋：詳圖 bridges＝[{entity, libraries[]}]，多庫詳圖去重後列一小區；沒資料就整區不出
+    var seen = {}, rows = [];
+    Object.keys(details).forEach(function (k) {
+      (details[k].bridges || []).forEach(function (b) {
+        if (!b || !b.entity || seen[b.entity]) return;
+        seen[b.entity] = true;
+        rows.push(b);
+      });
+    });
+    if (!rows.length) { $('lm-bridges').innerHTML = ''; return; }
+    $('lm-bridges').innerHTML = '<div style="margin-top:14px;padding:14px 16px;border-radius:12px;background:rgba(var(--ok-rgb),.05);border:1px solid rgba(var(--ok-rgb),.2)">' +
+      '<div style="font-size:13px;letter-spacing:.14em;color:rgba(var(--ink-rgb),.5);margin-bottom:8px">跨庫橋（同一 entity 出現在多個庫）</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + rows.slice(0, 12).map(function (b) {
+        return '<span class="tag green">' + esc(b.entity) + '</span><span class="dim" style="font-size:12.5px;align-self:center">' + esc((b.libraries || []).join(' ↔ ')) + '</span>';
+      }).join('<span style="width:6px"></span>') + '</div></div>';
+  }
+  function loadLibraryMap() {
+    fetch('/kbdb/map', { headers: apiHeaders() })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (!x.ok || x.d.success === false) {
+          lmHonest('讀不到藏書地圖', esc(x.d.error || ('HTTP ' + x.status)) + '<br>不影響下方搜尋，可直接搜全庫。');
+          return;
+        }
+        var libs = x.d.libraries || [];
+        if (!libs.length) {
+          lmHonest('還沒有藏書地圖', '還沒有任何庫跑過重算——對 KBDB 呼 <code style="font-size:12.5px">POST /map/recompute?library=庫名</code> backfill 後，這裡會出現全館導覽。<br>不影響下方搜尋，可直接搜全庫。');
+          return;
+        }
+        LM.libs = libs; LM.details = {};
+        renderLmCards(libs, {});
+        Promise.allSettled(libs.map(function (l) {
+          return fetch('/kbdb/map/' + encodeURIComponent(l.library), { headers: apiHeaders() })
+            .then(function (r) { return r.ok ? r.json() : null; });
+        })).then(function (rs) {
+          var details = {};
+          rs.forEach(function (r) {
+            if (r.status === 'fulfilled' && r.value && r.value.map && r.value.map.library) details[r.value.map.library] = r.value.map;
+          });
+          LM.details = details;
+          renderLmCards(libs, details);
+          renderLmBridges(details);
+        });
+      })
+      .catch(function (e) { lmHonest('地圖服務不可達', esc(friendlyErr(e)) + '<br>不影響下方搜尋，可直接搜全庫。'); });
+  }
+  // 點庫卡片＝設 library filter（/kbdb/search 既有 library 參數，多值逗號分隔——此處單庫）進庫搜尋
+  $('lm-cards').addEventListener('click', function (ev) {
+    var t = ev.target.closest('[data-lib]');
+    if (!t) return;
+    S.library = t.getAttribute('data-lib');
+    renderLibBar();
+    if (LM.libs) renderLmCards(LM.libs, LM.details);
+    $('se-q').focus();
+    if ($('se-q').value.trim()) doSearch();
+    toast('已鎖定庫「' + S.library + '」——輸入關鍵字搜這個庫');
+  });
+  function renderLibBar() {
+    $('se-libbar').innerHTML = S.library
+      ? '<div style="margin-top:10px;display:flex;align-items:center;gap:8px;font-size:14px">' +
+        '<span class="tag">庫 ' + esc(S.library) + '</span>' +
+        '<button class="chip" id="se-libclear" style="padding:5px 12px;font-size:13px">✕ 清除庫篩選（搜全館）</button></div>'
+      : '';
+    var clear = document.getElementById('se-libclear');
+    if (clear) clear.addEventListener('click', function () {
+      S.library = '';
+      renderLibBar();
+      if (LM.libs) renderLmCards(LM.libs, LM.details);
+      if ($('se-q').value.trim()) doSearch();
+    });
   }
   function renderChips() {
     $('se-chips').innerHTML = CHIPS.map(function (c, i) {
@@ -916,6 +1039,8 @@ function renderConsoleHtml(registryBase: string, brand: string, profile: string)
     $('se-results').innerHTML = '';
     var url = '/kbdb/search?q=' + encodeURIComponent(q) + '&mode=' + (S.semantic ? 'semantic' : 'keyword');
     if (S.chip) url += '&entry_type=' + encodeURIComponent(S.chip);
+    // 藏書地圖進庫（M5/R4）：library filter＝/kbdb/search 既有參數（portal-auth P1 順延項），不新造
+    if (S.library) url += '&library=' + encodeURIComponent(S.library);
     fetch(url, { headers: apiHeaders() })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
       .then(function (x) {
@@ -925,7 +1050,8 @@ function renderConsoleHtml(registryBase: string, brand: string, profile: string)
           $('se-banner').innerHTML = '<div class="honest" style="margin-top:18px"><div class="h">語意搜尋尚未啟用</div><div class="b">語意搜尋用「意思」找資料，不是字面比對。<br>' + esc(d.capability_hint || '部署端尚未開啟 Vectorize——不會假裝有語意結果，以下是關鍵字結果。') + '</div></div>';
         }
         var entries = d.entries || [];
-        $('se-count').textContent = '命中 ' + entries.length + ' 筆・模式 ' + (d.mode || 'keyword') + '・搜尋範圍＝全庫（含 14-E 遺產）';
+        $('se-count').textContent = '命中 ' + entries.length + ' 筆・模式 ' + (d.mode || 'keyword') +
+          '・搜尋範圍＝' + (S.library ? '庫「' + S.library + '」' : '全庫（含 14-E 遺產）');
         if (!entries.length) {
           $('se-results').innerHTML = '<div class="muted" style="padding:30px 10px;text-align:center;grid-column:1/-1">找不到「' + esc(q) + '」——換個關鍵字試試。</div>';
           return;

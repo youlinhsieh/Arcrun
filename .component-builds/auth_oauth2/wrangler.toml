@@ -19,4 +19,3 @@ id = "e7f4320f88d343f187e35e3543dd74c9"
 binding = "RECIPES"
 id = "9cf9db905c6241f78503199e58b2ffe0"
 
-# ENCRYPTION_KEY 透過 wrangler secret put 設定

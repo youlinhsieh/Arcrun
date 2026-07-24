@@ -222,11 +222,13 @@ export interface SemanticHit {
  * workers-types 原生 typing；design §3.3 的 fan-out fallback 不需啟用）。未帶＝行為不變。
  * 註：向量 metadata 的 library 在寫入端已正規化（未標記＝'general'），故 $in 不需 NULL 處理；
  * 但「建 library metadata index 之前」upsert 的既有向量沒有此欄 → 部署清單強制 reindex backfill。
+ * min_score（issue #67）：分數閾值——Vectorize 只會硬湊 topK 筆，低分尾全是無關內容；
+ * 過濾放查詢端（非 Vectorize 端，API 無此參數）。預設 0＝不過濾（行為與舊版一字不變，向後相容）。
  */
 export async function semanticSearch(
   env: Bindings,
   q: string,
-  opts: { owner_id?: string; source?: string; entry_type?: string; library?: string[]; topK?: number } = {},
+  opts: { owner_id?: string; source?: string; entry_type?: string; library?: string[]; topK?: number; min_score?: number } = {},
 ): Promise<SemanticHit[] | null> {
   if (!embedEnabled(env)) return null;
   const vec = await embedText(env, q);
@@ -241,12 +243,15 @@ export async function semanticSearch(
     returnMetadata: 'indexed',
     ...(Object.keys(filter).length ? { filter } : {}),
   });
-  return (res.matches ?? []).map((m) => ({
-    id: m.id,
-    score: m.score,
-    owner_id: m.metadata?.owner_id as string | undefined,
-    entry_type: m.metadata?.entry_type as string | undefined,
-    source: m.metadata?.source as string | undefined,
-    library: m.metadata?.library as string | undefined,
-  }));
+  const minScore = opts.min_score ?? 0;
+  return (res.matches ?? [])
+    .filter((m) => m.score >= minScore)
+    .map((m) => ({
+      id: m.id,
+      score: m.score,
+      owner_id: m.metadata?.owner_id as string | undefined,
+      entry_type: m.metadata?.entry_type as string | undefined,
+      source: m.metadata?.source as string | undefined,
+      library: m.metadata?.library as string | undefined,
+    }));
 }

@@ -51,3 +51,4 @@ backup-*.sql
 
 # GitHub 公開 mirror 工作目錄(publish-github.sh 產物)
 .github-public/
+wrangler.leo21c.toml

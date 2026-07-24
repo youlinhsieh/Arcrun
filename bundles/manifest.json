@@ -1,0 +1,22 @@
+{
+ "built": "2026-07-24",
+ "source": "arcrun@ad367e4 wrangler dry-run bundles",
+ "tier2": {
+  "cypher.js": {
+   "bytes": 540742,
+   "sha256": "6265f4b0b79b082c9ddcd6af324ddfe684379c2fafdcc390837a566aeb6074e4"
+  },
+  "kbdb.js": {
+   "bytes": 126904,
+   "sha256": "f9d3f5f4f296d58e0277811ec06dd0c476f551966863e1e7836cce6e3701e6d4"
+  },
+  "mcp.js": {
+   "bytes": 1299534,
+   "sha256": "6cc435db9df5ee7f4d60797b5b37f5c18db0d1f5684bcc580eef4811d9608e84"
+  },
+  "registry.js": {
+   "bytes": 246417,
+   "sha256": "5b6ea052d6ff5078f7a268a41d2386f9bc1747dcc7fdefed293e8685c14c9570"
+  }
+ }
+}

@@ -1,0 +1,646 @@
+[
+  {
+    "file": "graph-neighbors.local.yaml",
+    "name": "graph_neighbors",
+    "description": "同步查詢：從 KBDB triplet 記錄建鄰接表，記憶體 BFS 找 N 跳鄰居。 arcrun-rag 產品包版（零件走安裝時代入的 worker URL）。\n",
+    "flow": [
+      "input >> ON_SUCCESS >> fetch_triplets",
+      "fetch_triplets >> ON_SUCCESS >> bfs_neighbors"
+    ],
+    "config": {
+      "fetch_triplets": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "{{input.kbdb_base}}/records/by-template/{{input.template}}?owner_id={{input.namespace}}",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "bfs_neighbors": {
+        "component": "__CODE_URL__",
+        "code": "let records = input.records;\nif (typeof records === 'string') { try { records = JSON.parse(records); } catch (e) { records = []; } }\nif (records && !Array.isArray(records) && Array.isArray(records.records)) records = records.records;\nif (!Array.isArray(records)) records = [];\nconst start = String(input.start == null ? '' : input.start);\nconst maxDepth = Math.max(1, parseInt(String(input.depth == null ? 1 : input.depth), 10) || 1);\nconst directed = String(input.directed == null ? '' : input.directed) === 'true';\nif (!start) return { success: false, error: 'graph_neighbors 缺 start（node）參數' };\n// 比對用正規化 key（NFKC＋小寫＋trim）：搜「rag」要能命中節點「RAG」；顯示一律用庫裡原名。\nfunction norm(s) { s = String(s).trim(); try { s = s.normalize('NFKC'); } catch (e) {} return s.toLowerCase(); }\nconst adj = new Map();\nconst display = new Map();\nfunction addEdge(from, to, predicate) {\n  const fk = norm(from), tk = norm(to);\n  if (!display.has(fk)) display.set(fk, String(from).trim());\n  if (!display.has(tk)) display.set(tk, String(to).trim());\n  if (!adj.has(fk)) adj.set(fk, []);\n  adj.get(fk).push({ node: tk, predicate: predicate });\n}\nfor (const r of records) {\n  const v = (r && typeof r === 'object' && r.values && typeof r.values === 'object') ? r.values : r;\n  if (!v || typeof v !== 'object') continue;\n  if (v.status === 'deprecated') continue;\n  const s = v.subject, p = v.predicate, o = v.object;\n  if (!s || !o) continue;\n  addEdge(s, o, p);\n  if (!directed) addEdge(o, s, p);\n}\nconst startKey = norm(start);\nconst resolvedStart = display.get(startKey) || start;\nconst visited = new Set([startKey]);\nlet frontier = [startKey];\nconst neighbors = [];\nfor (let d = 1; d <= maxDepth; d++) {\n  const next = [];\n  for (const cur of frontier) {\n    const outs = adj.get(cur) || [];\n    for (const e of outs) {\n      if (visited.has(e.node)) continue;\n      visited.add(e.node);\n      neighbors.push({ node: display.get(e.node) || e.node, predicate: e.predicate, from: display.get(cur) || cur, depth: d });\n      next.push(e.node);\n    }\n  }\n  frontier = next;\n  if (frontier.length === 0) break;\n}\nreturn { success: true, start: resolvedStart, query: start, depth: maxDepth, directed: directed, neighbors: neighbors, count: neighbors.length };\n",
+        "input": {
+          "records": "{{fetch_triplets.data.body}}",
+          "start": "{{input.node}}",
+          "depth": "{{input.depth}}",
+          "directed": "{{input.directed}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 2097152
+        }
+      }
+    },
+    "placeholders": [
+      "__CODE_URL__",
+      "__HTTP_REQ_URL__",
+      "__KBDB_BASE__",
+      "__NAMESPACE__"
+    ]
+  },
+  {
+    "file": "rag-chat.local.yaml",
+    "name": "rag_chat",
+    "description": "同步問答：keyword＋semantic＋graph 三路檢索 KBDB（與搜尋頁同一套 API）→ Gemma 把檢索 結果組成回答（繁中、附出處）。GET /q/__NAMESPACE__/rag_chat?question=… 直回。 v2：選頁改 IDF 字面重疊主導＋tombstone/deprecated 過濾＋次頁門檻＋graph 比對正規化。\n",
+    "flow": [
+      "input >> ON_SUCCESS >> prep",
+      "prep >> ON_SUCCESS >> kw_search",
+      "kw_search >> ON_SUCCESS >> sem_search",
+      "sem_search >> ON_SUCCESS >> fetch_triplets",
+      "fetch_triplets >> ON_SUCCESS >> fetch_blocks_a",
+      "fetch_blocks_a >> ON_SUCCESS >> fetch_blocks_b",
+      "fetch_blocks_b >> ON_SUCCESS >> fetch_blocks_c",
+      "fetch_blocks_c >> ON_SUCCESS >> assemble",
+      "assemble >> ON_SUCCESS >> ask_llm",
+      "ask_llm >> ON_SUCCESS >> finalize"
+    ],
+    "config": {
+      "prep": {
+        "component": "__CODE_URL__",
+        "code": "const q = String(input.question == null ? '' : input.question).trim();\nif (!q) return { success: false, error: 'rag_chat 缺 question 參數' };\nreturn { success: true, question: q, q_enc: encodeURIComponent(q) };\n",
+        "input": {
+          "question": "{{input.question}}"
+        },
+        "limits": {
+          "timeout_ms": 2000,
+          "max_output_bytes": 65536
+        }
+      },
+      "kw_search": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries/search?q={{prep.data.q_enc}}&owner_id=__NAMESPACE__&limit=15",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "sem_search": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries/search?q={{prep.data.q_enc}}&owner_id=__NAMESPACE__&mode=semantic&limit=15",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "fetch_triplets": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/records/by-template/triplet?owner_id=__NAMESPACE__",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "fetch_blocks_a": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries?owner_id=__NAMESPACE__&entry_type=block&limit=60&offset=0",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "fetch_blocks_b": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries?owner_id=__NAMESPACE__&entry_type=block&limit=60&offset=60",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "fetch_blocks_c": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries?owner_id=__NAMESPACE__&entry_type=block&limit=60&offset=120",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "assemble": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nfunction norm(s) { s = String(s).trim(); try { s = s.normalize('NFKC'); } catch (e) {} return s.toLowerCase(); }\nconst TOMB = '（舊管線產物';\nfunction usable(e) {\n  if (!e || typeof e !== 'object') return false;\n  if (!e.page_name) return false;\n  const c = String(e.content || '');\n  if (!c.trim() || c.indexOf(TOMB) === 0 || c.indexOf('（重複頁') === 0) return false;\n  if (e.metadata_json) { try { const m = JSON.parse(e.metadata_json); if (m && m.status === 'deprecated') return false; } catch (err) {} }\n  return true;\n}\nfunction srcOf(e) { if (e.metadata_json) { try { const m = JSON.parse(e.metadata_json); return String(m.source || ''); } catch (err) {} } return ''; }\nfunction chunkIdx(src) { const m = /#(\\d+)$/.exec(src); return m ? parseInt(m[1], 10) : 999; }\nfunction toksOf(text) {\n  const t = norm(text);\n  const out = new Set();\n  const ascii = t.match(/[a-z0-9]{2,}/g) || [];\n  for (const w of ascii) out.add(w);\n  const cjk = t.replace(/[^一-鿿]/g, ' ');\n  for (const seg of cjk.split(/\\s+/)) {\n    for (let i = 0; i + 1 < seg.length; i++) out.add(seg.slice(i, i + 2));\n  }\n  return out;\n}\nconst question = String(input.question || '');\nconst qToks = toksOf(question);\n// 全庫 blocks（三段分頁合併）→ usable → 去重（同頁同內容；同名卡 create-only 疊出的重複只留一份）\nconst all = [].concat(\n  ((parse(input.blocks_a) || {}).entries) || [],\n  ((parse(input.blocks_b) || {}).entries) || [],\n  ((parse(input.blocks_c) || {}).entries) || []\n);\nconst seenKey = new Set();\nconst blocks = [];\nfor (const e of all) {\n  if (!usable(e)) continue;\n  const k = e.page_name + '|' + String(e.content).trim();\n  if (seenKey.has(k)) continue;\n  seenKey.add(k);\n  blocks.push(e);\n}\n// IDF：token 出現在越少 block 越有鑑別力\nconst N = blocks.length || 1;\nconst df = new Map();\nconst bToks = [];\nfor (const e of blocks) {\n  const ts = toksOf(e.content);\n  bToks.push(ts);\n  for (const t of ts) df.set(t, (df.get(t) || 0) + 1);\n}\nconst pageBlockScores = new Map();\nblocks.forEach(function (e, i) {\n  let sc = 0;\n  for (const t of qToks) {\n    if (bToks[i].has(t)) sc += Math.log(1 + N / (df.get(t) || 1));\n  }\n  if (sc <= 0) return;\n  if (!pageBlockScores.has(e.page_name)) pageBlockScores.set(e.page_name, []);\n  pageBlockScores.get(e.page_name).push(sc);\n});\nconst score = new Map();\nfor (const entry of pageBlockScores) {\n  const top3 = entry[1].slice().sort(function (a, b) { return b - a; }).slice(0, 3);\n  score.set(entry[0], top3.reduce(function (a, b) { return a + b; }, 0));\n}\n// keyword / semantic 小加分（與搜尋頁同一套 API 的佐證訊號）\nconst kw = parse(input.kw_body), sem = parse(input.sem_body);\nfor (const e of ((kw && kw.entries) || []).filter(usable)) score.set(e.page_name, (score.get(e.page_name) || 0) + 2);\n((sem && sem.entries) || []).filter(usable).slice(0, 10).forEach(function (e) {\n  score.set(e.page_name, (score.get(e.page_name) || 0) + 0.4);\n});\nconst pages = Array.from(score.keys()).sort(function (a, b) { return (score.get(b) || 0) - (score.get(a) || 0); });\nconst p1 = pages[0] || '';\nconst s1 = score.get(p1) || 0;\n// 次頁門檻：分數 ≥ max(3, 0.4×主頁分)——單發雜訊進不了出處\nlet p2 = '';\nif (pages.length > 1) {\n  const cand = pages[1];\n  const s2 = score.get(cand) || 0;\n  if (s2 >= Math.max(3, 0.4 * s1)) p2 = cand;\n}\n// graph_facts：問句包含的實體（正規化比對）之邊\nlet records = ((parse(input.tp_body) || {}).records) || [];\nif (!Array.isArray(records)) records = [];\nconst qn = norm(question);\nconst facts = [];\nconst seenFact = new Set();\nfor (const r of records) {\n  const v = (r && r.values && typeof r.values === 'object') ? r.values : r;\n  if (!v || v.status === 'deprecated' || !v.subject || !v.object) continue;\n  const sN = norm(v.subject), oN = norm(v.object);\n  const hit = (sN.length >= 2 && qn.indexOf(sN) !== -1) || (oN.length >= 2 && qn.indexOf(oN) !== -1);\n  if (!hit) continue;\n  const line = v.subject + ' ' + (v.predicate || '→') + ' ' + v.object;\n  if (seenFact.has(line)) continue;\n  seenFact.add(line);\n  facts.push(line);\n  if (facts.length >= 12) break;\n}\n// 聚合選中頁 blocks（主頁在前、各頁按 chunk 序），8000 字上限\nconst picked = [];\nfunction take(page, mode) {\n  if (!page) return;\n  const es = blocks.filter(function (e) { return e.page_name === page; });\n  es.sort(function (x, y) { return chunkIdx(srcOf(x)) - chunkIdx(srcOf(y)); });\n  for (const e of es) picked.push({ page: page, mode: mode, content: String(e.content), source: srcOf(e) });\n}\ntake(p1, '主命中頁');\nif (p2 && p2 !== p1) take(p2, '相關頁');\nlet budget = 8000;\nconst ctxBlocks = [];\nfor (const bk of picked) {\n  if (budget <= 0) break;\n  let c = bk.content;\n  if (c.length > budget) c = c.slice(0, budget);\n  budget -= c.length;\n  ctxBlocks.push({ page: bk.page, mode: bk.mode, content: c, source: bk.source });\n}\nconst sources = ctxBlocks.map(function (bk, i) { return { n: i + 1, mode: bk.mode, page: bk.page, source: bk.source }; });\nlet ctx = '';\nctxBlocks.forEach(function (bk, i) { ctx += '[' + (i + 1) + '] （出自《' + bk.page + '》）\\n' + bk.content + '\\n\\n'; });\nconst factsTxt = facts.length ? ('已知知識關聯（也是可引用的資料，可據此回答）：\\n' + facts.map(function (f) { return '- ' + f; }).join('\\n') + '\\n\\n') : '';\nconst prompt = '你是企業知識庫問答助手。只根據下面提供的資料回答，資料裡沒有的不要編造；' +\n  '引用時標注資料編號如 [1]、[2]。\\n\\n' +\n  factsTxt + '資料：\\n' + (ctx || '（沒有找到相關資料）\\n') +\n  '\\n問題：' + question + '\\n\\n' +\n  '輸出規則（嚴格遵守）：不要輸出思考過程或英文草稿，只輸出一行——' +\n  '以【答】開頭、用正體中文、一段話、帶 [n] 引用；資料不足就寫【答】後接「知識庫裡沒有這方面資料」。';\nreturn { success: true, prompt: prompt, sources: sources, graph_facts: facts, p1: p1, p2: p2, has_ctx: ctxBlocks.length > 0 };\n",
+        "input": {
+          "kw_body": "{{kw_search.data.body}}",
+          "sem_body": "{{sem_search.data.body}}",
+          "tp_body": "{{fetch_triplets.data.body}}",
+          "blocks_a": "{{fetch_blocks_a.data.body}}",
+          "blocks_b": "{{fetch_blocks_b.data.body}}",
+          "blocks_c": "{{fetch_blocks_c.data.body}}",
+          "question": "{{prep.data.question}}"
+        },
+        "limits": {
+          "timeout_ms": 8000,
+          "max_output_bytes": 4194304
+        }
+      },
+      "ask_llm": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/__LLM_MODEL__:generateContent?key=__GEMINI_API_KEY__",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "{{assemble.data.prompt}}"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 2048
+          }
+        }
+      },
+      "finalize": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nconst body = parse(input.llm_body);\nlet text = '';\ntry {\n  const parts = body.candidates[0].content.parts || [];\n  // gemma-4-31b 是思考型模型：parts[0] 是 thought=true 的思考、真答案在最後一個非 thought part\n  for (let i = parts.length - 1; i >= 0; i--) {\n    if (parts[i] && parts[i].thought !== true && typeof parts[i].text === 'string') { text = parts[i].text; break; }\n  }\n  if (!text && parts.length) text = String(parts[parts.length - 1].text || '');\n} catch (e) { text = ''; }\n// Gemma 淨化（實撞三型）：①草稿在【答】前 ②英文自檢清單拖在【答】後\n// ③自檢清單「文字裡提到【答】」→ lastIndexOf 會撈到假標記。\n// 規則：只認「行首」的【答】行（清單提到的都在句中），取最後一條；\n// 無標記 fallback＝取「中文字數 ≥8 且多於英文字母數」的最後一段（自檢清單過不了這關）。\nfunction cjkCount(s) { const m = s.match(/[一-鿿]/g); return m ? m.length : 0; }\nfunction asciiCount(s) { const m = s.match(/[a-zA-Z]/g); return m ? m.length : 0; }\n// 剝殼器：把行首的 bullet／引號／「Answer:」「Draft:」式單詞冒號／【答】標記\n// **循環剝到穩定**——Gemma 的前綴組合順序不定（實撞過「*   【答】」「Draft: 【答】」\n// 「Answer: * 【答】」三型），單趟剝不乾淨。\nfunction peel(line) {\n  let t = String(line).trim(), prev = null;\n  while (t !== prev) {\n    prev = t;\n    t = t.replace(/^[\\s*\\-•>#\"'』]+/, '');\n    t = t.replace(/^[A-Za-z][\\w ]{0,14}[:：]\\s*/, '');\n    t = t.replace(/^【答】\\s*/, '');\n    t = t.trim();\n  }\n  return t;\n}\nlet answer = '';\nconst lines = text.split('\\n');\n// 第一優先：含行首（剝殼後緊接）【答】標記的行，取最後一條——\n// 自檢清單提到【答】時是完整英文句中段，剝殼後開頭不會是【答】。\nfor (let i = lines.length - 1; i >= 0; i--) {\n  if (!/【答】/.test(lines[i])) continue;\n  const raw = String(lines[i]);\n  // 剝掉標記前的殼後必須直達【答】，才算真標記行（排除 \"Starts with 【答】? Yes\" 型）\n  const head = raw.slice(0, raw.indexOf('【答】'));\n  if (!/^[\\s*\\-•>#\"'』]*(?:[A-Za-z][\\w ]{0,14}[:：])?[\\s*\\-•>#\"'』]*$/.test(head)) continue;\n  const t = peel(raw);\n  if (cjkCount(t) >= 4) { answer = t; break; }\n}\n// fallback：最後一條「像中文答案」的行——剝殼後中文字 ≥8，且不是自檢清單型（?/Yes/No 收尾）。\nif (!answer) {\n  for (let i = lines.length - 1; i >= 0; i--) {\n    const t = peel(lines[i]);\n    if (cjkCount(t) >= 8 && !/(\\?|\\byes\\b|\\bno\\b)\\s*[.!。]?\\s*$/i.test(t)) {\n      answer = t;\n      break;\n    }\n  }\n}\nif (!answer) answer = '（知識庫裡沒有找到足以回答的資料。）';\nconst sources = Array.isArray(input.sources) ? input.sources : [];\nconst facts = Array.isArray(input.graph_facts) ? input.graph_facts : [];\nreturn { success: true, answer: answer, sources: sources, graph_facts: facts };\n",
+        "input": {
+          "llm_body": "{{ask_llm.data.body}}",
+          "sources": "{{assemble.data.sources}}",
+          "graph_facts": "{{assemble.data.graph_facts}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 1048576
+        }
+      }
+    },
+    "placeholders": [
+      "__CODE_URL__",
+      "__GEMINI_API_KEY__",
+      "__HTTP_REQ_URL__",
+      "__KBDB_BASE__",
+      "__LLM_MODEL__",
+      "__NAMESPACE__"
+    ]
+  },
+  {
+    "file": "rag-extract.local.yaml",
+    "name": "rag_extract",
+    "description": "Gitea push webhook → 濾出 __DOCS_PREFIX__ 下新增/修改的 .md 原稿 → LLM（__LLM_MODEL__） 萃取重寫成定稿知識卡 → commit 到 __CARDS_DIR__ ＋ 自動維護 __INDEX_PATH__ 藏書索引。 原稿不進庫；cards push 會再觸發 rag_ingest 入庫。（T-pack-v2 repo 真相源）\n",
+    "flow": [
+      "input >> ON_SUCCESS >> collect_changed",
+      "collect_changed >> 對每個 file >> dispatch"
+    ],
+    "config": {
+      "collect_changed": {
+        "component": "__CODE_URL__",
+        "code": "let commits = input.commits;\nif (typeof commits === 'string') { try { commits = JSON.parse(commits); } catch (e) { commits = []; } }\nif (!Array.isArray(commits)) commits = [];\nconst seen = new Set();\nconst files = [];\nconst ref = String(input.after || '');\nconst repo = String(input.repo_full || '');\nfor (const c of commits) {\n  for (const p of [].concat(c.added || [], c.modified || [])) {\n    if (p.indexOf('__DOCS_PREFIX__') !== 0) continue;\n    if (!/\\.md$/.test(p)) continue;\n    if (/(^|\\/)00-/.test(p)) continue;\n    if (seen.has(p)) continue;\n    seen.add(p);\n    const base = p.slice(p.lastIndexOf('/') + 1).replace(/\\.md$/, '');\n    files.push({ path: p, page_name: base, ref: ref, repo_full: repo, enc_path: encodeURIComponent(p).replace(/%2F/g, '/') });\n  }\n}\nreturn { success: true, files: files, count: files.length };\n",
+        "input": {
+          "commits": "{{input.commits}}",
+          "after": "{{input.after}}",
+          "repo_full": "{{input.repository.full_name}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 1048576
+        }
+      },
+      "dispatch": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "__CYPHER_BASE__/webhooks/named/__NAMESPACE__/rag_extract_one/trigger",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "path": "{{file.path}}",
+          "page_name": "{{file.page_name}}",
+          "ref": "{{file.ref}}",
+          "repo_full": "{{file.repo_full}}",
+          "enc_path": "{{file.enc_path}}"
+        }
+      }
+    },
+    "placeholders": [
+      "__CARDS_DIR__",
+      "__CODE_URL__",
+      "__CYPHER_BASE__",
+      "__DOCS_PREFIX__",
+      "__GEMINI_API_KEY__",
+      "__GITEA_BASE__",
+      "__GITEA_TOKEN__",
+      "__HTTP_REQ_URL__",
+      "__INDEX_PATH__",
+      "__LLM_MODEL__",
+      "__NAMESPACE__"
+    ]
+  },
+  {
+    "file": "rag-extract-one.local.yaml",
+    "name": "rag_extract_one",
+    "description": "單檔萃取直鏈：抓原稿 → LLM 萃定稿卡（__LLM_MODEL__）→ 淨化 → commit __CARDS_DIR__ ＋ 維護 __INDEX_PATH__。由 rag_extract 派發，一檔一跑。（T-pack-v2）\n",
+    "flow": [
+      "input >> ON_SUCCESS >> fetch_raw",
+      "fetch_raw >> ON_SUCCESS >> ask_llm",
+      "ask_llm >> ON_SUCCESS >> clean_card",
+      "clean_card >> ON_SUCCESS >> get_cards_dir",
+      "get_cards_dir >> ON_SUCCESS >> build_card_put",
+      "build_card_put >> ON_SUCCESS >> put_card",
+      "put_card >> ON_SUCCESS >> get_index",
+      "get_index >> ON_SUCCESS >> build_index_put",
+      "build_index_put >> ON_SUCCESS >> put_index"
+    ],
+    "config": {
+      "fetch_raw": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__GITEA_BASE__/api/v1/repos/{{input.repo_full}}/raw/{{input.enc_path}}?ref={{input.ref}}",
+        "headers": {
+          "Authorization": "token __GITEA_TOKEN__"
+        }
+      },
+      "ask_llm": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/__LLM_MODEL__:generateContent?key=__GEMINI_API_KEY__",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "把以下原稿重寫成定稿知識卡（正體中文）。直接輸出卡片本身：第一行必須是「# {{input.page_name}}」，不要任何前言、思考過程、英文草稿或說明。格式：\n# {{input.page_name}}\n## 一句話定義\n（一行）\n## 要點\n- （3-12 條，具體、含數字條件）\n## 關鍵實體\n- **實體名** — 一句說明\n## 關聯\n- 實體A >> 謂詞 >> 實體B（3-8 行，用上面實體名）\n\n原稿：\n{{fetch_raw.data.body}}"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 8192
+          }
+        }
+      },
+      "clean_card": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nfunction b64(str) {\n  const bytes = [];\n  for (let i = 0; i < str.length; i++) {\n    let c = str.codePointAt(i);\n    if (c > 0xFFFF) i++;\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63));\n    else if (c < 0x10000) bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n    else bytes.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n  }\n  const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';\n  let out = '';\n  for (let i = 0; i < bytes.length; i += 3) {\n    const a = bytes[i], b = bytes[i + 1], c2 = bytes[i + 2];\n    out += T[a >> 2];\n    out += T[((a & 3) << 4) | ((b == null ? 0 : b) >> 4)];\n    out += b == null ? '=' : T[((b & 15) << 2) | ((c2 == null ? 0 : c2) >> 6)];\n    out += c2 == null ? '=' : T[c2 & 63];\n  }\n  return out;\n}\nconst body = parse(input.llm_body);\nlet text = '';\ntry {\n  const parts = body.candidates[0].content.parts || [];\n  // gemma-4-31b 是思考型模型：parts[0] 是 thought=true 的思考、真答案在最後一個非 thought part\n  for (let i = parts.length - 1; i >= 0; i--) {\n    if (parts[i] && parts[i].thought !== true && typeof parts[i].text === 'string') { text = parts[i].text; break; }\n  }\n  if (!text && parts.length) text = String(parts[parts.length - 1].text || '');\n} catch (e) { text = ''; }\n// 淨化：取最後一個「行首 # 」開始（Gemma 草稿在前）\nconst lines = text.split('\\n');\nlet start = -1;\nfor (let i = lines.length - 1; i >= 0; i--) {\n  if (/^#\\s/.test(lines[i])) { start = i; break;\n  }\n}\n// 容錯：沒有行首「# 」時退而找「## 一句話定義」重建（Gemma 偶爾漏頂標題）\nif (start === -1) {\n  for (let i = 0; i < lines.length; i++) {\n    if (/^##\\s*一句話定義/.test(lines[i])) { start = i; break; }\n  }\n}\nif (start === -1) return { success: false, error: 'LLM 輸出裡找不到卡片（無行首 # 標題，也無一句話定義段）' };\nlet card = lines.slice(start).join('\\n').trim();\nif (!/^#\\s/.test(card)) card = '# ' + String(input.page_name || '') + '\\n' + card;\nconst page = String(input.page_name || '');\n// 首行強制為卡名（LLM 偶爾自作主張改標題）\ncard = '# ' + page + '\\n' + card.split('\\n').slice(1).join('\\n');\ncard = card.trim() + '\\n\\n---\\n來源原稿：`' + String(input.src_path || '') + '`（AI 萃取定稿，rag_extract/__LLM_MODEL__）\\n';\n// gloss＝「## 一句話定義」下第一個非空行（INDEX 用）\nlet gloss = '';\nconst m = /##\\s*一句話定義\\s*\\n+([^\\n]+)/.exec(card);\nif (m) gloss = m[1].trim();\nconst fname = page + '.md';\nreturn { success: true, card_b64: b64(card), gloss: gloss, fname: fname,\n         card_path_enc: encodeURIComponent('__CARDS_DIR__/' + fname).replace(/%2F/g, '/'),\n         page_name: page, repo_full: String(input.repo_full || '') };\n",
+        "input": {
+          "llm_body": "{{ask_llm.data.body}}",
+          "page_name": "{{input.page_name}}",
+          "src_path": "{{input.path}}",
+          "repo_full": "{{input.repo_full}}"
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "max_output_bytes": 2097152
+        }
+      },
+      "get_cards_dir": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__GITEA_BASE__/api/v1/repos/{{input.repo_full}}/contents/__CARDS_DIR__?ref=main",
+        "headers": {
+          "Authorization": "token __GITEA_TOKEN__"
+        }
+      },
+      "build_card_put": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nlet list = parse(input.dir_body);\nif (!Array.isArray(list)) list = [];\nconst fname = String(input.fname || '');\nlet sha = '';\nfor (const f of list) { if (f && f.name === fname) { sha = String(f.sha || ''); break; } }\nconst payload = { content: String(input.card_b64 || ''), message: 'rag_extract: 定稿卡 ' + String(input.page_name || ''), branch: 'main' };\nif (sha) payload.sha = sha;\nreturn { success: true, payload: payload };\n",
+        "input": {
+          "dir_body": "{{get_cards_dir.data.body}}",
+          "fname": "{{clean_card.data.fname}}",
+          "card_b64": "{{clean_card.data.card_b64}}",
+          "page_name": "{{clean_card.data.page_name}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 2097152
+        }
+      },
+      "put_card": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PUT",
+        "url": "__GITEA_BASE__/api/v1/repos/{{input.repo_full}}/contents/{{clean_card.data.card_path_enc}}",
+        "headers": {
+          "Authorization": "token __GITEA_TOKEN__",
+          "Content-Type": "application/json"
+        },
+        "body_json": "{{build_card_put.data.payload}}"
+      },
+      "get_index": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__GITEA_BASE__/api/v1/repos/{{input.repo_full}}/contents/__INDEX_PATH__?ref=main",
+        "headers": {
+          "Authorization": "token __GITEA_TOKEN__"
+        }
+      },
+      "build_index_put": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nfunction b64d(s) {\n  const T = {};\n  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.split('').forEach(function (ch, i) { T[ch] = i; });\n  s = String(s).replace(/[^A-Za-z0-9+/]/g, '');\n  const bytes = [];\n  for (let i = 0; i + 1 < s.length; i += 4) {\n    const b2 = T[s[i + 2]], b3 = T[s[i + 3]];\n    const n = (T[s[i]] << 18) | (T[s[i + 1]] << 12) | ((b2 == null ? 0 : b2) << 6) | (b3 == null ? 0 : b3);\n    bytes.push((n >> 16) & 255);\n    if (b2 != null) bytes.push((n >> 8) & 255);\n    if (b3 != null) bytes.push(n & 255);\n  }\n  let out = '';\n  for (let i = 0; i < bytes.length;) {\n    const b0 = bytes[i++];\n    if (b0 < 0x80) out += String.fromCharCode(b0);\n    else if (b0 < 0xE0) out += String.fromCharCode(((b0 & 31) << 6) | (bytes[i++] & 63));\n    else if (b0 < 0xF0) out += String.fromCharCode(((b0 & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63));\n    else { const cp = ((b0 & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63); out += String.fromCodePoint(cp); }\n  }\n  return out;\n}\nfunction b64(str) {\n  const bytes = [];\n  for (let i = 0; i < str.length; i++) {\n    let c = str.codePointAt(i);\n    if (c > 0xFFFF) i++;\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63));\n    else if (c < 0x10000) bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n    else bytes.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n  }\n  const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';\n  let out = '';\n  for (let i = 0; i < bytes.length; i += 3) {\n    const a = bytes[i], b = bytes[i + 1], c2 = bytes[i + 2];\n    out += T[a >> 2];\n    out += T[((a & 3) << 4) | ((b == null ? 0 : b) >> 4)];\n    out += b == null ? '=' : T[((b & 15) << 2) | ((c2 == null ? 0 : c2) >> 6)];\n    out += c2 == null ? '=' : T[c2 & 63];\n  }\n  return out;\n}\nconst fileMeta = parse(input.index_body) || {};\nconst idx = b64d(fileMeta.content || '');\nconst page = String(input.page_name || '');\nconst cardsDirName = '__CARDS_DIR__'.split('/').pop();\nconst line = '- [[' + cardsDirName + '/' + page + ']] — ' + String(input.gloss || '（無一句話定義）');\nconst lines = idx.split('\\n');\nlet replaced = false;\nfor (let i = 0; i < lines.length; i++) {\n  if (lines[i].indexOf('[[' + cardsDirName + '/' + page + ']]') !== -1) { lines[i] = line; replaced = true; break; }\n}\nif (!replaced) {\n  let insertAt = lines.length;\n  while (insertAt > 0 && !lines[insertAt - 1].trim()) insertAt--;\n  lines.splice(insertAt, 0, line);\n}\nconst payload = { content: b64(lines.join('\\n')), message: 'rag_extract: INDEX 更新 ' + page, branch: 'main', sha: String(fileMeta.sha || '') };\nreturn { success: true, payload: payload };\n",
+        "input": {
+          "index_body": "{{get_index.data.body}}",
+          "page_name": "{{clean_card.data.page_name}}",
+          "gloss": "{{clean_card.data.gloss}}"
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "max_output_bytes": 2097152
+        }
+      },
+      "put_index": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PUT",
+        "url": "__GITEA_BASE__/api/v1/repos/{{input.repo_full}}/contents/__INDEX_PATH__",
+        "headers": {
+          "Authorization": "token __GITEA_TOKEN__",
+          "Content-Type": "application/json"
+        },
+        "body_json": "{{build_index_put.data.payload}}"
+      }
+    },
+    "placeholders": [
+      "__CARDS_DIR__",
+      "__CODE_URL__",
+      "__GEMINI_API_KEY__",
+      "__GITEA_BASE__",
+      "__GITEA_TOKEN__",
+      "__HTTP_REQ_URL__",
+      "__INDEX_PATH__",
+      "__LLM_MODEL__",
+      "__NAMESPACE__"
+    ]
+  },
+  {
+    "file": "rag-ingest-cards.local.yaml",
+    "name": "rag_ingest",
+    "description": "collector sync 觸發（collector-trigger.v1）→ 濾出 __CARDS_PREFIX__ 下 added/modified 定稿卡 → 原稿從 R2（raw/<sha256>）撈 → 機械切塊寫 KBDB blocks＋解析「## 關聯」行寫 triplets （帶 source_uri=kb://路徑）；renamed → 只更新路徑映射（R5）；removed → blocks/triplets 標 deprecated（subject==卡名 或 source_uri 比對，治 G9）。（SDD ingest-hash-trigger task 4）\n",
+    "flow": [
+      "input >> ON_SUCCESS >> collect_changed",
+      "collect_changed >> 對每個 file >> fetch_raw",
+      "fetch_raw >> ON_SUCCESS >> parse_card",
+      "parse_card >> 對每個 block >> post_block",
+      "parse_card >> 對每個 rel >> post_triplet",
+      "collect_changed >> 對每個 renamed_file >> list_renamed_blocks",
+      "list_renamed_blocks >> ON_SUCCESS >> build_remaps",
+      "build_remaps >> 對每個 remap_entry >> patch_remap_entry",
+      "build_remaps >> ON_SUCCESS >> list_renamed_triplets",
+      "list_renamed_triplets >> ON_SUCCESS >> pick_renamed_triplets",
+      "pick_renamed_triplets >> 對每個 remap_record >> remap_triplet",
+      "collect_changed >> 對每個 removed_file >> list_dead_blocks",
+      "list_dead_blocks >> ON_SUCCESS >> build_deprecations",
+      "build_deprecations >> 對每個 dead_entry >> deprecate_entry",
+      "build_deprecations >> ON_SUCCESS >> list_triplets",
+      "list_triplets >> ON_SUCCESS >> pick_dead_triplets",
+      "pick_dead_triplets >> 對每個 dead_record >> deprecate_triplet",
+      "collect_changed >> ON_SUCCESS >> fetch_index",
+      "fetch_index >> ON_SUCCESS >> build_recompute",
+      "fetch_index >> ON_FAIL >> build_recompute",
+      "build_recompute >> ON_SUCCESS >> post_recompute"
+    ],
+    "config": {
+      "collect_changed": {
+        "component": "__CODE_URL__",
+        "code": "let events = input.events;\nif (typeof events === 'string') { try { events = JSON.parse(events); } catch (e) { events = []; } }\nif (!Array.isArray(events)) events = [];\nlet warnings = input.warnings;\nif (typeof warnings === 'string') { try { warnings = JSON.parse(warnings); } catch (e) { warnings = []; } }\nif (!Array.isArray(warnings)) warnings = [];\n// 消費端先驗版本再處理（schema 凍結：欄位變更＝開 v2 新檔）\nif (String(input.schema_version) !== '1') {\n  return { success: false, error: 'unsupported schema_version: ' + String(input.schema_version) };\n}\nfunction isCard(p) { return typeof p === 'string' && p.indexOf('__CARDS_PREFIX__') === 0 && /\\.md$/.test(p); }\nfunction pageOf(p) { return p.slice(p.lastIndexOf('/') + 1).replace(/\\.md$/, ''); }\nfunction uriOf(p) { return 'kb://' + p; }\nfunction keyOf(h) { return 'raw/' + String(h || '').replace(/^sha256:/, ''); }\nconst files = [];        // added/modified → 撈原稿重萃\nconst renamed_files = []; // renamed（前綴內→前綴內）→ 只更新路徑映射\nconst removed_files = []; // removed（含 renamed 搬出前綴）→ deprecate\nconst seen = new Set();\nlet index_r2_key = '';   // 本輪若有 INDEX 變更事件，供 M3 narrative 抽取\nfor (const ev of events) {\n  if (!ev || typeof ev !== 'object') continue;\n  const p = String(ev.path || '');\n  if (p === '__INDEX_PATH__' && (ev.type === 'added' || ev.type === 'modified' || ev.type === 'renamed')) {\n    index_r2_key = ev.r2_key || keyOf(ev.source_hash);\n  }\n  if (ev.type === 'added' || ev.type === 'modified') {\n    if (!isCard(p) || !ev.r2_key || seen.has('f:' + p)) continue;\n    seen.add('f:' + p);\n    files.push({ path: p, page_name: pageOf(p), r2_key: ev.r2_key, source_uri: uriOf(p) });\n  } else if (ev.type === 'renamed') {\n    const op = String(ev.old_path || '');\n    const inNew = isCard(p), inOld = isCard(op);\n    if (inNew && inOld) {\n      renamed_files.push({ path: p, old_path: op, page_name_old: pageOf(op),\n                           source_uri_old: uriOf(op), source_uri_new: uriOf(p) });\n    } else if (inNew && !inOld) {\n      // 搬進前綴＝視同新增卡；r2_key 由 hash 導出（renamed 語意＝同內容早已上過 R2）\n      if (seen.has('f:' + p)) continue;\n      seen.add('f:' + p);\n      files.push({ path: p, page_name: pageOf(p), r2_key: keyOf(ev.source_hash), source_uri: uriOf(p) });\n    } else if (!inNew && inOld) {\n      // 搬出前綴＝視同刪卡（頁名不變式：page_name 永遠＝現行檔名導出，直接可查）\n      removed_files.push({ path: op, page_name: pageOf(op), source_uri: uriOf(op) });\n    }\n  } else if (ev.type === 'removed') {\n    if (!isCard(p) || seen.has('r:' + p)) continue;\n    seen.add('r:' + p);\n    // 頁名不變式（renamed 分支維護 page_name＝現行檔名）→ 檔名導出頁名直接可查\n    removed_files.push({ path: p, page_name: pageOf(p), source_uri: uriOf(p) });\n  }\n}\nreturn { success: true,\n         files: files, count: files.length,\n         renamed_files: renamed_files, renamed_count: renamed_files.length,\n         removed_files: removed_files, removed_count: removed_files.length,\n         warnings: warnings, warning_count: warnings.length,\n         folder_id: String(input.folder_id || ''), index_r2_key: index_r2_key };\n",
+        "input": {
+          "schema_version": "{{input.schema_version}}",
+          "folder_id": "{{input.folder_id}}",
+          "events": "{{input.events}}",
+          "warnings": "{{input.warnings}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 1048576
+        }
+      },
+      "fetch_raw": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "https://api.cloudflare.com/client/v4/accounts/__CF_ACCOUNT_ID__/r2/buckets/__R2_BUCKET__/objects/{{file.r2_key}}",
+        "headers": {
+          "Authorization": "Bearer __CF_R2_TOKEN__"
+        }
+      },
+      "parse_card": {
+        "component": "__CODE_URL__",
+        "code": "const md = String(input.raw == null ? '' : input.raw);\nconst pageName = String(input.page_name || 'unknown');\nconst srcUri = String(input.source_uri || '');\nconst srcPath = String(input.path || '');\nconst chunks = [];\nlet cur = [];\nfor (const line of md.split('\\n')) {\n  if (/^#{1,6}\\s/.test(line) && cur.join('').trim()) { chunks.push(cur.join('\\n').trim()); cur = []; }\n  cur.push(line);\n}\nif (cur.join('').trim()) chunks.push(cur.join('\\n').trim());\n// source_path 從第一天寫進 metadata＝removed/renamed 精確比對鍵（與 build_remaps PATCH 同名欄）\nconst blocks = chunks.map(function (content, i) {\n  return { content: content, page_name: pageName, source: srcUri + '#' + i, source_path: srcPath };\n});\n// 「## 關聯」段的 `A >> p >> B` 行（rel 自帶全部欄位＝foreach 安全）。\n// 列點前綴 optional（2026-07-19 e2e：無列點的裸三元組行被漏萃——段落已限定「## 關聯」，放寬安全）\nconst rels = [];\nconst relSec = /##\\s*關聯\\s*\\n([\\s\\S]*?)(?=\\n#|\\n---|$)/.exec(md);\nif (relSec) {\n  for (const line of relSec[1].split('\\n')) {\n    const m = /^\\s*(?:[-*]\\s*)?(.+?)\\s*>>\\s*(.+?)\\s*>>\\s*(.+?)\\s*$/.exec(line);\n    if (!m) continue;\n    rels.push({ subject: m[1], predicate: m[2], object: m[3], source_uri: srcUri, status: 'active' });\n  }\n}\n// 每卡一條 part_of 目錄邊（總圖的 hub 骨架）\nrels.push({ subject: pageName, predicate: 'part_of', object: 'knowledge-base', source_uri: srcUri, status: 'active' });\nreturn { success: true, blocks: blocks, block_count: blocks.length,\n         rels: rels, rel_count: rels.length, page_name: pageName };\n",
+        "input": {
+          "raw": "{{fetch_raw.data.body}}",
+          "page_name": "{{file.page_name}}",
+          "source_uri": "{{file.source_uri}}",
+          "path": "{{file.path}}"
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "max_output_bytes": 4194304
+        }
+      },
+      "post_block": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "__KBDB_BASE__/entries",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "entry_type": "block",
+          "content": "{{block.content}}",
+          "owner_id": "__NAMESPACE__",
+          "page_name": "{{block.page_name}}",
+          "metadata_json": "{\"source\":\"{{block.source}}\",\"source_path\":\"{{block.source_path}}\",\"embed\":true}"
+        }
+      },
+      "post_triplet": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "__KBDB_BASE__/records",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "template": "triplet",
+          "owner_id": "__NAMESPACE__",
+          "values": {
+            "subject": "{{rel.subject}}",
+            "predicate": "{{rel.predicate}}",
+            "object": "{{rel.object}}",
+            "source_uri": "{{rel.source_uri}}",
+            "status": "{{rel.status}}",
+            "library": "__LIBRARY__"
+          }
+        }
+      },
+      "list_renamed_blocks": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries?page_name={{renamed_file.page_name_old}}&owner_id=__NAMESPACE__&limit=500",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "build_remaps": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nconst a = parse(input.blocks_body);\nconst entries = (a && a.entries) || [];\nconst oldUri = String(input.source_uri_old || '');\nconst newUri = String(input.source_uri_new || '');\nconst newPath = String(input.new_path || '');\n// 新檔名導出頁名（與 collect_changed 的 pageOf 同語意：basename 去 .md）\nconst newPage = newPath.slice(newPath.lastIndexOf('/') + 1).replace(/\\.md$/, '');\nconst remap_entries = [];\nfor (const e of entries) {\n  let meta = {};\n  if (e.metadata_json) { try { meta = JSON.parse(e.metadata_json) || {}; } catch (err) { meta = {}; } }\n  const src = String(meta.source || '');\n  if (!oldUri || src.indexOf(oldUri) !== 0) continue; // 只動本卡來源的 blocks\n  meta.source = newUri + src.slice(oldUri.length);\n  meta.source_path = newPath;\n  remap_entries.push({ id: e.id, metadata_json: JSON.stringify(meta), page_name: newPage });\n}\nreturn { success: true, remap_entries: remap_entries, remap_count: remap_entries.length };\n",
+        "input": {
+          "blocks_body": "{{list_renamed_blocks.data.body}}",
+          "source_uri_old": "{{renamed_file.source_uri_old}}",
+          "source_uri_new": "{{renamed_file.source_uri_new}}",
+          "new_path": "{{renamed_file.path}}"
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "max_output_bytes": 4194304
+        }
+      },
+      "patch_remap_entry": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PATCH",
+        "url": "__KBDB_BASE__/entries/{{remap_entry.id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "metadata_json": "{{remap_entry.metadata_json}}",
+          "page_name": "{{remap_entry.page_name}}"
+        }
+      },
+      "list_renamed_triplets": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/records/by-template/triplet?owner_id=__NAMESPACE__&limit=500",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "pick_renamed_triplets": {
+        "component": "__CODE_URL__",
+        "code": "let body = input.body;\nif (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }\nlet records = (body && Array.isArray(body.records)) ? body.records : [];\nconst oldUri = String(input.source_uri_old || '');\nconst newUri = String(input.source_uri_new || '');\nconst remap_records = [];\nfor (const r of records) {\n  const v = (r && typeof r === 'object' && r.values && typeof r.values === 'object') ? r.values : null;\n  if (!v || !r.record_id || !oldUri) continue;\n  if (v.source_uri !== oldUri) continue;\n  remap_records.push({ record_id: r.record_id, source_uri: newUri });\n}\nreturn { success: true, remap_records: remap_records, count: remap_records.length };\n",
+        "input": {
+          "body": "{{list_renamed_triplets.data.body}}",
+          "source_uri_old": "{{renamed_file.source_uri_old}}",
+          "source_uri_new": "{{renamed_file.source_uri_new}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 2097152
+        }
+      },
+      "remap_triplet": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PATCH",
+        "url": "__KBDB_BASE__/records/{{remap_record.record_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "values": {
+            "source_uri": "{{remap_record.source_uri}}"
+          }
+        }
+      },
+      "list_dead_blocks": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/entries?page_name={{removed_file.page_name}}&owner_id=__NAMESPACE__&limit=500",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "build_deprecations": {
+        "component": "__CODE_URL__",
+        "code": "function parse(b) { if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return null; } } return b; }\nconst a = parse(input.blocks_body);\nconst entries = (a && a.entries) || [];\nconst path = String(input.path || '');\nconst kbPrefix = 'kb://' + path + '#';\nconst dead_entries = [];\nfor (const e of entries) {\n  let meta = {};\n  if (e.metadata_json) { try { meta = JSON.parse(e.metadata_json) || {}; } catch (err) { meta = {}; } }\n  if (meta.status === 'deprecated') continue;\n  // 逐筆核對（防「同頁名不同卡」誤殺；live e2e 實測正確，保留）：meta.source_path ===\n  // 刪卡路徑，或 meta.source 以 kb://<路徑># 開頭；兩者皆無（老資料 gitea:///無 source）\n  // ＝fallback page_name 相等即殺（本清單已按 page_name 查＝現行語意）。\n  const mPath = String(meta.source_path || '');\n  const mSrc = String(meta.source || '');\n  const hasPath = mPath !== '';\n  const hasKbSrc = mSrc.indexOf('kb://') === 0;\n  let hit;\n  if (hasPath || hasKbSrc) {\n    hit = (hasPath && path && mPath === path) || (hasKbSrc && path && mSrc.indexOf(kbPrefix) === 0);\n  } else {\n    hit = true;\n  }\n  if (!hit) continue;\n  meta.status = 'deprecated';\n  meta.deprecated_reason = 'source_removed';\n  dead_entries.push({ id: e.id, metadata_json: JSON.stringify(meta) });\n}\nreturn { success: true, dead_entries: dead_entries, dead_count: dead_entries.length,\n         page_name: String(input.page_name || ''), source_uri: String(input.source_uri || '') };\n",
+        "input": {
+          "blocks_body": "{{list_dead_blocks.data.body}}",
+          "path": "{{removed_file.path}}",
+          "page_name": "{{removed_file.page_name}}",
+          "source_uri": "{{removed_file.source_uri}}"
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "max_output_bytes": 4194304
+        }
+      },
+      "deprecate_entry": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PATCH",
+        "url": "__KBDB_BASE__/entries/{{dead_entry.id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "metadata_json": "{{dead_entry.metadata_json}}"
+        }
+      },
+      "list_triplets": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "__KBDB_BASE__/records/by-template/triplet?owner_id=__NAMESPACE__&limit=500",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "pick_dead_triplets": {
+        "component": "__CODE_URL__",
+        "code": "let body = input.body;\nif (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }\nlet records = (body && Array.isArray(body.records)) ? body.records : [];\nconst page = String(input.page_name || '');\nconst srcUri = String(input.source_uri || '');\nconst dead_records = [];\nfor (const r of records) {\n  const v = (r && typeof r === 'object' && r.values && typeof r.values === 'object') ? r.values : null;\n  if (!v || v.status === 'deprecated' || !r.record_id) continue;\n  const hit = v.subject === page || (srcUri && v.source_uri === srcUri);\n  if (!hit) continue;\n  dead_records.push({ record_id: r.record_id });\n}\nreturn { success: true, dead_records: dead_records, count: dead_records.length };\n",
+        "input": {
+          "body": "{{list_triplets.data.body}}",
+          "page_name": "{{removed_file.page_name}}",
+          "source_uri": "{{removed_file.source_uri}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 2097152
+        }
+      },
+      "deprecate_triplet": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "PATCH",
+        "url": "__KBDB_BASE__/records/{{dead_record.record_id}}",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": {
+          "values": {
+            "status": "deprecated"
+          }
+        }
+      },
+      "fetch_index": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "GET",
+        "url": "https://api.cloudflare.com/client/v4/accounts/__CF_ACCOUNT_ID__/r2/buckets/__R2_BUCKET__/objects/{{collect_changed.data.index_r2_key}}",
+        "headers": {
+          "Authorization": "Bearer __CF_R2_TOKEN__"
+        }
+      },
+      "build_recompute": {
+        "component": "__CODE_URL__",
+        "code": "const ok = String(input.fetch_ok) === 'true';\nlet narrative = '';\nif (ok) {\n  const raw = String(input.index_body == null ? '' : input.index_body);\n  for (const line0 of raw.split('\\n')) {\n    const line = line0.trim();\n    if (!line) continue;\n    if (/^#{1,6}\\s/.test(line)) continue;\n    if (/^(-{3,}|={3,}|\\*{3,})$/.test(line)) continue;\n    if (line[0] === '>' || line[0] === '{') continue;\n    if (line.indexOf('<!--') === 0) continue;\n    if (line.indexOf('{{') !== -1) continue;\n    narrative = line.length > 60 ? line.slice(0, 60) : line;\n    break;\n  }\n}\nconst body = {\n  owner_id: '__NAMESPACE__',\n  triplet_template: 'triplet',\n  source_prefix: 'kb://__CARDS_PREFIX__'\n};\nif (narrative) body.narrative = narrative;\nreturn { success: true, body: body, narrative: narrative, index_ok: ok };\n",
+        "input": {
+          "index_body": "{{fetch_index.data.body}}",
+          "fetch_ok": "{{fetch_index.data.success}}"
+        },
+        "limits": {
+          "timeout_ms": 3000,
+          "max_output_bytes": 1048576
+        }
+      },
+      "post_recompute": {
+        "component": "__HTTP_REQ_URL__",
+        "method": "POST",
+        "url": "__KBDB_BASE__/map/recompute?library=__LIBRARY__",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body_json": "{{build_recompute.data.body}}"
+      }
+    },
+    "placeholders": [
+      "__CARDS_PREFIX__",
+      "__CF_ACCOUNT_ID__",
+      "__CF_R2_TOKEN__",
+      "__CODE_URL__",
+      "__HTTP_REQ_URL__",
+      "__INDEX_PATH__",
+      "__KBDB_BASE__",
+      "__LIBRARY__",
+      "__NAMESPACE__",
+      "__R2_BUCKET__"
+    ]
+  }
+]

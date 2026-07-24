@@ -1,0 +1,11 @@
+{
+  "name": "arcrun-installer-preview",
+  "main": "src/index.js",
+  "compatibility_date": "2026-07-01",
+  "account_id": "58309bb90fd93ad6d0fe0aae99170e9d",
+  "vars": {
+    "LANDING_VERIFY_URL": "https://arcrun-landing.uncle6-me.workers.dev/api/verify-code",
+    "WORKER_SUBDOMAIN": "youlin-hsieh-dev",
+    "INSTALLER_DEV": "true"
+  }
+}
